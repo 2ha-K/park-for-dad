@@ -134,12 +134,17 @@ async function getToken() {
 
 async function getJson(path: string, revalidate: number) {
   const token = await getToken()
-  const response = await fetch(`${API_ROOT}${path}?%24format=JSON`, {
-    headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
-    next: { revalidate },
-  })
-  if (!response.ok) throw new Error(`TDX_${response.status}`)
-  return response.json()
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const response = await fetch(`${API_ROOT}${path}?%24format=JSON`, {
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+      next: { revalidate },
+    })
+    if (response.ok) return response.json()
+    const retryable = response.status === 429 || response.status >= 500
+    if (!retryable || attempt === 2) throw new Error(`TDX_${response.status}`)
+    await new Promise((resolve) => setTimeout(resolve, 250 * (2 ** attempt)))
+  }
+  throw new Error('TDX_UNAVAILABLE')
 }
 
 const paths = {
@@ -160,34 +165,41 @@ export async function fetchNearbyParking(center: Coordinate, radius: number) {
   const warnings: string[] = []
   if (!cities.length) return { places: [], warnings: ['目前位置找不到對應的縣市資料。'] }
 
-  const groups = await Promise.all(cities.flatMap((city) => (
-    (['off_street', 'on_street'] as const).map(async (type) => {
+  const groups: ParkingPlace[][] = []
+  for (const city of cities) {
+    for (const type of ['off_street', 'on_street'] as const) {
       const endpoint = paths[type]
-      const results = await Promise.allSettled([
-        getJson(endpoint.basic(city.code), 21_600),
+      let basicPayload: unknown
+      try {
+        basicPayload = await getJson(endpoint.basic(city.code), 21_600)
+      } catch {
+        warnings.push(`${city.name}的${type === 'off_street' ? '停車場' : '路邊停車'}資料暫時無法取得。`)
+        groups.push([])
+        continue
+      }
+      const details = await Promise.allSettled([
         getJson(endpoint.availability(city.code), 60),
         getJson(endpoint.rate(city.code), 21_600),
       ])
-      if (results[0].status === 'rejected') {
-        warnings.push(`${city.name}的${type === 'off_street' ? '停車場' : '路邊停車'}資料暫時無法取得。`)
-        return []
-      }
-      if (results[1].status === 'rejected') warnings.push(`${city.name}的即時空位暫時未提供。`)
-      if (results[2].status === 'rejected') warnings.push(`${city.name}的收費資料暫時未提供。`)
-      return normalizePlaces(
-        results[0].value,
-        results[1].status === 'fulfilled' ? results[1].value : [],
-        results[2].status === 'fulfilled' ? results[2].value : [],
+      if (details[0].status === 'rejected') warnings.push(`${city.name}的即時空位暫時未提供。`)
+      if (details[1].status === 'rejected') warnings.push(`${city.name}的收費資料暫時未提供。`)
+      groups.push(normalizePlaces(
+        basicPayload,
+        details[0].status === 'fulfilled' ? details[0].value : [],
+        details[1].status === 'fulfilled' ? details[1].value : [],
         type,
         center,
-      )
-    })
-  )))
+      ))
+    }
+  }
 
   const unique = new Map<string, ParkingPlace>()
   groups.flat().filter((place) => place.distanceMeters <= radius).forEach((place) => unique.set(place.id, place))
+  const nearby = [...unique.values()].sort((a, b) => a.distanceMeters - b.distanceMeters)
+  const offStreet = nearby.filter((place) => place.type === 'off_street').slice(0, 30)
+  const onStreet = nearby.filter((place) => place.type === 'on_street').slice(0, 30)
   return {
-    places: [...unique.values()].sort((a, b) => a.distanceMeters - b.distanceMeters).slice(0, 50),
+    places: [...offStreet, ...onStreet].sort((a, b) => a.distanceMeters - b.distanceMeters),
     warnings: [...new Set(warnings)],
   }
 }

@@ -1,9 +1,9 @@
 'use client'
 
 import dynamic from 'next/dynamic'
+import Image from 'next/image'
 import { useCallback, useState } from 'react'
 import { ParkingDetail } from './parking-detail'
-import { SchnauzerMark } from './schnauzer-mark'
 import type { NearbyParkingResponse, ParkingPlace } from '@/types/parking'
 
 const MapView = dynamic(() => import('./map-view').then((module) => module.MapView), {
@@ -16,18 +16,18 @@ const TAIWAN_CENTER = { lat: 23.75, lng: 120.95 }
 
 export function ParkingFinder() {
   const [center, setCenter] = useState<Center>(TAIWAN_CENTER)
-  const [mapCenter, setMapCenter] = useState<Center>(TAIWAN_CENTER)
   const [searchCenter, setSearchCenter] = useState<Center | null>(null)
   const [places, setPlaces] = useState<ParkingPlace[]>([])
   const [selected, setSelected] = useState<ParkingPlace | null>(null)
   const [warnings, setWarnings] = useState<string[]>([])
-  const [message, setMessage] = useState('按一下，就幫你看看附近哪裡能停。')
+  const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(false)
-  const [hasSearched, setHasSearched] = useState(false)
+  const [noResults, setNoResults] = useState(false)
 
   const search = useCallback(async (point: Center) => {
     setLoading(true)
-    setMessage('雪納瑞正在聞一聞附近的車位…')
+    setMessage('')
+    setNoResults(false)
     setWarnings([])
     setSelected(null)
     try {
@@ -38,9 +38,10 @@ export function ParkingFinder() {
       setWarnings(payload.warnings)
       setSearchCenter(point)
       setCenter(point)
-      setHasSearched(true)
-      setMessage(payload.places.length ? '找到附近的停車點，點一下就能看詳情。' : '三公里內暫時沒有停車資料，移動地圖再找找看。')
+      setNoResults(payload.places.length === 0)
+      setMessage(payload.places.length ? '' : '三公里內沒有停車資料。')
     } catch (error) {
+      setNoResults(false)
       setMessage(error instanceof Error ? error.message : '暫時找不到停車資料。')
     } finally {
       setLoading(false)
@@ -49,8 +50,7 @@ export function ParkingFinder() {
 
   function locateAndSearch() {
     if (!navigator.geolocation) {
-      setHasSearched(true)
-      setMessage('這個瀏覽器不支援定位，請移動地圖後搜尋。')
+      setMessage('這個瀏覽器不支援定位。')
       return
     }
     setLoading(true)
@@ -59,8 +59,8 @@ export function ParkingFinder() {
       (result) => search({ lat: result.coords.latitude, lng: result.coords.longitude }),
       () => {
         setLoading(false)
-        setHasSearched(true)
-        setMessage('沒有取得定位。你可以移動地圖，再搜尋畫面中央。')
+        setNoResults(false)
+        setMessage('無法取得目前位置，請確認定位權限。')
       },
       { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 },
     )
@@ -69,15 +69,17 @@ export function ParkingFinder() {
   return (
     <main className="app-shell">
       <header className="brand-bar">
-        <div className="brand-mark"><SchnauzerMark /></div>
+        <div className="brand-mark"><Image className="brand-logo" src="/icons/logo-schnauzer.png" alt="雪納瑞" width={64} height={58} priority /></div>
         <div><p>給爸爸的停車小幫手</p><h1>爸，這裡有位</h1></div>
         <span className="gift-tag">FATHER’S DAY</span>
       </header>
 
       <section className="map-stage" aria-label="附近停車地圖">
-        <MapView center={center} searchCenter={searchCenter} places={places} selected={selected} onSelect={setSelected} onCenterChange={setMapCenter} />
-        <div className="legend" aria-label="地圖圖例"><span><i className="legend-lot">P</i>停車場</span><span><i className="legend-street">▥</i>路邊停車區</span></div>
-        {hasSearched && <button className="map-search-button" type="button" onClick={() => search(mapCenter)} disabled={loading}>搜尋這個區域</button>}
+        <MapView center={center} searchCenter={searchCenter} places={places} selected={selected} onSelect={setSelected} />
+        <div className="legend" aria-label="地圖圖例">
+          <span><Image src="/icons/marker-parking-lot.png" alt="" width={34} height={34} />停車場</span>
+          <span><Image src="/icons/marker-on-street.png" alt="" width={34} height={34} />路邊停車區</span>
+        </div>
         <button
           className={`map-location-button ${loading ? 'is-loading' : ''}`}
           type="button"
@@ -86,19 +88,19 @@ export function ParkingFinder() {
           aria-label="定位我的位置"
           title="定位我的位置"
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="3" />
-            <circle cx="12" cy="12" r="7" />
-            <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-          </svg>
+          <Image src="/icons/locate-button.png" alt="" width={38} height={34} />
         </button>
         {selected && <ParkingDetail place={selected} onClose={() => setSelected(null)} />}
       </section>
 
       <section className="search-panel">
-        <div className="search-copy"><span className="eyebrow">PARKING, FOUND.</span><p aria-live="polite">{message}</p></div>
+        {noResults && !loading && (
+          <div className="empty-state-art" aria-hidden="true">
+            <Image src="/icons/parking-empty.png" alt="" width={210} height={150} />
+          </div>
+        )}
+        {message && <p className="status-message" aria-live="polite">{message}</p>}
         <button className="find-button" type="button" onClick={locateAndSearch} disabled={loading}>
-          <span className="button-icon">{loading ? '···' : '⌖'}</span>
           <span>{loading ? '正在找車位' : '找附近停車'}</span>
         </button>
         {warnings.length > 0 && <details className="warnings"><summary>資料提醒</summary>{warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}

@@ -2,26 +2,31 @@
 
 import { useEffect, useMemo } from 'react'
 import L from 'leaflet'
-import { Circle, MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet'
+import { Circle, MapContainer, Marker, TileLayer, useMap } from 'react-leaflet'
 import type { ParkingPlace } from '@/types/parking'
 
 type Center = { lat: number; lng: number }
 
 function icon(type: ParkingPlace['type'], active: boolean) {
-  const label = type === 'off_street' ? 'P' : '▥'
-  return L.divIcon({
-    className: '',
-    html: `<span class="parking-pin ${type} ${active ? 'active' : ''}" aria-hidden="true"><b>${label}</b></span>`,
-    iconSize: [42, 48],
-    iconAnchor: [21, 44],
+  const size = active ? 82 : 72
+  return L.icon({
+    iconUrl: type === 'off_street' ? '/icons/marker-parking-lot.png' : '/icons/marker-on-street.png',
+    className: `parking-image-marker ${active ? 'active' : ''}`,
+    iconSize: [size, size],
+    iconAnchor: [size / 2, size / 2],
   })
 }
 
 function userIcon() {
-  return L.divIcon({ className: '', html: '<span class="user-pin"><i></i></span>', iconSize: [30, 30], iconAnchor: [15, 15] })
+  return L.divIcon({
+    className: 'system-location-shell',
+    html: '<span class="system-location-marker" aria-hidden="true"><i></i></span>',
+    iconSize: [78, 84],
+    iconAnchor: [39, 63],
+  })
 }
 
-function MapController({ center, searchCenter, onCenterChange }: { center: Center; searchCenter: Center | null; onCenterChange: (center: Center) => void }) {
+function MapController({ center, searchCenter }: { center: Center; searchCenter: Center | null }) {
   const map = useMap()
   useEffect(() => {
     if (searchCenter) {
@@ -35,7 +40,6 @@ function MapController({ center, searchCenter, onCenterChange }: { center: Cente
     }
     map.flyTo(center, Math.max(map.getZoom(), 15), { duration: 0.8 })
   }, [center, map, searchCenter])
-  useMapEvents({ moveend: () => { const next = map.getCenter(); onCenterChange({ lat: next.lat, lng: next.lng }) } })
   return null
 }
 
@@ -45,14 +49,12 @@ export function MapView({
   places,
   selected,
   onSelect,
-  onCenterChange,
 }: {
   center: Center
   searchCenter: Center | null
   places: ParkingPlace[]
   selected: ParkingPlace | null
   onSelect: (place: ParkingPlace) => void
-  onCenterChange: (center: Center) => void
 }) {
   const markerIcons = useMemo(() => ({
     off: icon('off_street', false), street: icon('on_street', false),
@@ -64,7 +66,7 @@ export function MapView({
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
-      <MapController center={center} searchCenter={searchCenter} onCenterChange={onCenterChange} />
+      <MapController center={center} searchCenter={searchCenter} />
       {searchCenter && (
         <Circle
           center={searchCenter}

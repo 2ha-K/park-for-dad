@@ -1,4 +1,4 @@
-import type { Coordinate } from './geo'
+import { distanceInMeters, type Coordinate } from './geo'
 
 type CityBounds = Coordinate & {
   code: string
@@ -46,5 +46,7 @@ export function findCitiesNear(point: Coordinate, radiusMeters: number) {
       point.lng + lngPadding >= city.minLng &&
       point.lng - lngPadding <= city.maxLng,
   )
-  return matches.slice(0, 3)
+  return matches
+    .sort((a, b) => distanceInMeters(point, a) - distanceInMeters(point, b))
+    .slice(0, 2)
 }
