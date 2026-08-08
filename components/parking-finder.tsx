@@ -23,11 +23,13 @@ export function ParkingFinder() {
   const [warnings, setWarnings] = useState<string[]>([])
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(false)
+  const [searching, setSearching] = useState(false)
   const [noResults, setNoResults] = useState(false)
   const initialLocationRequested = useRef(false)
 
   const search = useCallback(async (point: Center) => {
     setLoading(true)
+    setSearching(true)
     setMessage('')
     setNoResults(false)
     setWarnings([])
@@ -47,6 +49,7 @@ export function ParkingFinder() {
       setMessage(error instanceof Error ? error.message : '暫時找不到停車資料。')
     } finally {
       setLoading(false)
+      setSearching(false)
     }
   }, [])
 
@@ -90,9 +93,14 @@ export function ParkingFinder() {
   return (
     <main className="app-shell">
       <header className="brand-bar">
-        <div className="brand-mark"><Image className="brand-logo" src="/icons/logo-schnauzer.png" alt="雪納瑞" width={64} height={58} priority /></div>
+        <div className="brand-mark"><Image className="brand-logo" src="/icons/logo-schnauzer.png" alt="雪納瑞" width={96} height={88} priority /></div>
         <div><p>給爸爸的停車小幫手</p><h1>爸，這裡有位</h1></div>
-        <span className="gift-tag">FATHER’S DAY</span>
+        <div className="header-actions">
+          <span className="gift-tag">FATHER’S DAY</span>
+          <button className="letter-button" type="button" aria-label="給爸爸的信（即將推出）" title="給爸爸的信（即將推出）">
+            <Image src="/icons/letter-transparent.png" alt="" width={56} height={46} />
+          </button>
+        </div>
       </header>
 
       <section className="map-stage" aria-label="附近停車地圖">
@@ -115,14 +123,25 @@ export function ParkingFinder() {
       </section>
 
       <section className="search-panel">
-        {noResults && !loading && (
+        {noResults && !searching ? (
           <div className="empty-state-art" aria-hidden="true">
             <Image src="/icons/parking-empty.png" alt="" width={210} height={150} />
+          </div>
+        ) : (
+          <div className={`parking-companion ${searching ? 'is-searching' : ''}`} aria-hidden="true">
+            <Image
+              key={searching ? 'searching' : 'popping'}
+              src={searching ? '/gifs/searching-transparent.gif' : '/gifs/popping-transparent.gif'}
+              alt=""
+              width={220}
+              height={180}
+              unoptimized
+            />
           </div>
         )}
         {message && <p className="status-message" aria-live="polite">{message}</p>}
         <button className="find-button" type="button" onClick={findNearby} disabled={loading}>
-          <span>{loading ? '正在找車位' : '找附近停車'}</span>
+          <span>{searching ? '正在找車位' : loading ? '正在定位' : '找附近停車'}</span>
         </button>
         {warnings.length > 0 && <details className="warnings"><summary>資料提醒</summary>{warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}
       </section>
