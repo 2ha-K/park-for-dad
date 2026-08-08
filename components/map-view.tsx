@@ -21,13 +21,14 @@ const SEARCH_RADIUS_METERS = 500
 const SEGMENT_SEARCH_RADIUS_METERS = 1000
 const STREET_SPOT_MIN_ZOOM = 15.2
 const PARKING_SOURCE_ID = 'parking-places-source'
+const STREET_SPOT_SOURCE_ID = 'parking-street-spots-source-v2'
 const STREET_SPOT_IMAGE_ID = 'marker-on-street'
 const LOT_LAYER_ID = 'parking-lots-layer'
 const LOT_LABEL_LAYER_ID = 'parking-lots-label-layer'
 const SEGMENT_LAYER_ID = 'parking-segments-layer'
 const SEGMENT_LABEL_LAYER_ID = 'parking-segments-label-layer'
-const SPOT_BACKDROP_LAYER_ID = 'parking-spots-backdrop-layer'
-const SPOT_LAYER_ID = 'parking-spots-layer'
+const SPOT_BACKDROP_LAYER_ID = 'parking-spots-backdrop-layer-v2'
+const SPOT_LAYER_ID = 'parking-spots-layer-v2'
 
 const BASE_MAP_STYLE: StyleSpecification = {
   version: 8,
@@ -228,12 +229,22 @@ export default function MapView({
         },
       })),
     }
+    const spotFeatures: FeatureCollection<Point> = {
+      type: 'FeatureCollection',
+      features: features.features.filter((feature) => feature.properties?.kind === 'on_street_spot'),
+    }
 
     const existingSource = map.getSource(PARKING_SOURCE_ID) as GeoJSONSource | undefined
     if (existingSource) {
       existingSource.setData(features)
     } else {
       map.addSource(PARKING_SOURCE_ID, { type: 'geojson', data: features })
+    }
+    const existingSpotSource = map.getSource(STREET_SPOT_SOURCE_ID) as GeoJSONSource | undefined
+    if (existingSpotSource) {
+      existingSpotSource.setData(spotFeatures)
+    } else {
+      map.addSource(STREET_SPOT_SOURCE_ID, { type: 'geojson', data: spotFeatures })
     }
 
     if (!map.getLayer(LOT_LAYER_ID)) map.addLayer({
@@ -286,12 +297,8 @@ export default function MapView({
     if (!map.getLayer(SPOT_BACKDROP_LAYER_ID)) map.addLayer({
       id: SPOT_BACKDROP_LAYER_ID,
       type: 'circle',
-      source: PARKING_SOURCE_ID,
+      source: STREET_SPOT_SOURCE_ID,
       minzoom: STREET_SPOT_MIN_ZOOM,
-      filter: ['all',
-        ['==', ['get', 'kind'], 'on_street_spot'],
-        ['==', ['get', 'status'], 'available'],
-      ],
       paint: {
         'circle-radius': 11,
         'circle-color': '#ef8b2f',
@@ -302,12 +309,8 @@ export default function MapView({
     if (!map.getLayer(SPOT_LAYER_ID)) map.addLayer({
       id: SPOT_LAYER_ID,
       type: 'symbol',
-      source: PARKING_SOURCE_ID,
+      source: STREET_SPOT_SOURCE_ID,
       minzoom: STREET_SPOT_MIN_ZOOM,
-      filter: ['all',
-        ['==', ['get', 'kind'], 'on_street_spot'],
-        ['==', ['get', 'status'], 'available'],
-      ],
       layout: {
         'icon-image': STREET_SPOT_IMAGE_ID,
         'icon-size': 1,
@@ -329,7 +332,9 @@ export default function MapView({
         map.on('mouseleave', layerId, () => { map.getCanvas().style.cursor = '' })
       }
     })
-
+    const segmentMaxZoom = spotFeatures.features.length > 0 ? STREET_SPOT_MIN_ZOOM : 24
+    map.setLayerZoomRange(SEGMENT_LAYER_ID, 0, segmentMaxZoom)
+    map.setLayerZoomRange(SEGMENT_LABEL_LAYER_ID, 0, segmentMaxZoom)
   }, [mapReady, places])
 
   useEffect(() => {

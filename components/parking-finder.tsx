@@ -90,7 +90,7 @@ export function ParkingFinder() {
     try {
       const response = await fetch(`/api/parking/nearby?lat=${point.lat}&lng=${point.lng}&radius=1000`, {
         cache: 'no-store',
-        signal: AbortSignal.timeout(12_000),
+        signal: AbortSignal.timeout(30_000),
       })
       const payload = await response.json() as NearbyParkingResponse & { message?: string }
       if (!response.ok) throw new Error(payload.message ?? '暫時找不到停車資料。')

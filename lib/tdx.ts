@@ -256,27 +256,36 @@ async function getJson(path: string, revalidate: number) {
 
 async function fetchJson(path: string, revalidate: number) {
   let token = await getToken()
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const response = await fetch(`${API_ROOT}${path}?%24format=JSON`, {
-      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
-      cache: 'no-store',
-      signal: AbortSignal.timeout(7_000),
-    })
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let response: Response
+    try {
+      response = await fetch(`${API_ROOT}${path}?%24format=JSON`, {
+        headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10_000),
+      })
+    } catch (error) {
+      if (attempt === 2) throw error
+      await new Promise((resolve) => setTimeout(resolve, 1_000 * (attempt + 1)))
+      continue
+    }
     if (response.ok) {
       const value = await response.json()
       jsonCache.set(path, { value, expiresAt: Date.now() + revalidate * 1000 })
       return value
     }
-    if (response.status === 401 && attempt < 1) {
+    if (response.status === 401 && attempt < 2) {
       tokenCache = null
       token = await getToken()
       continue
     }
     const retryable = response.status === 429 || response.status >= 500
-    if (!retryable || attempt === 1) throw new Error(`TDX_${response.status}`)
+    if (!retryable || attempt === 2) throw new Error(`TDX_${response.status}`)
     const retryAfter = Number(response.headers.get('retry-after'))
-    const requestedDelay = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 750
-    const delay = Math.min(requestedDelay, 1_500)
+    const requestedDelay = Number.isFinite(retryAfter) && retryAfter > 0
+      ? retryAfter * 1000
+      : 1_500 * (attempt + 1)
+    const delay = Math.min(requestedDelay, 8_000)
     await new Promise((resolve) => setTimeout(resolve, delay))
   }
   throw new Error('TDX_UNAVAILABLE')
@@ -297,7 +306,7 @@ const paths = {
   },
 } as const
 
-async function settleInBatches(tasks: Array<() => Promise<unknown>>, batchSize = 2) {
+async function settleInBatches(tasks: Array<() => Promise<unknown>>, batchSize = 1) {
   const results: PromiseSettledResult<unknown>[] = []
   for (let index = 0; index < tasks.length; index += batchSize) {
     results.push(...await Promise.allSettled(tasks.slice(index, index + batchSize).map((task) => task())))
