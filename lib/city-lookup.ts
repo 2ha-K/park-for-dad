@@ -20,7 +20,7 @@ const CITIES: CityBounds[] = [
   { code: 'HsinchuCounty', name: '新竹縣', lat: 24.7, lng: 121.12, minLat: 24.38, maxLat: 24.95, minLng: 120.95, maxLng: 121.42 },
   { code: 'MiaoliCounty', name: '苗栗縣', lat: 24.56, lng: 120.82, minLat: 24.28, maxLat: 24.78, minLng: 120.61, maxLng: 121.3 },
   { code: 'Taichung', name: '臺中市', lat: 24.15, lng: 120.67, minLat: 23.98, maxLat: 24.46, minLng: 120.46, maxLng: 121.34 },
-  { code: 'ChanghuaCounty', name: '彰化縣', lat: 24.08, lng: 120.54, minLat: 23.78, maxLat: 24.2, minLng: 120.25, maxLng: 120.66 },
+  { code: 'ChanghuaCounty', name: '彰化縣', lat: 24.08, lng: 120.54, minLat: 23.78, maxLat: 24.2, minLng: 120.25, maxLng: 120.64 },
   { code: 'NantouCounty', name: '南投縣', lat: 23.91, lng: 120.69, minLat: 23.43, maxLat: 24.25, minLng: 120.57, maxLng: 121.3 },
   { code: 'YunlinCounty', name: '雲林縣', lat: 23.71, lng: 120.43, minLat: 23.49, maxLat: 23.86, minLng: 120.12, maxLng: 120.76 },
   { code: 'Chiayi', name: '嘉義市', lat: 23.48, lng: 120.45, minLat: 23.42, maxLat: 23.54, minLng: 120.38, maxLng: 120.51 },
@@ -46,7 +46,9 @@ export function findCitiesNear(point: Coordinate, radiusMeters: number) {
       point.lng + lngPadding >= city.minLng &&
       point.lng - lngPadding <= city.maxLng,
   )
-  return matches
-    .sort((a, b) => distanceInMeters(point, a) - distanceInMeters(point, b))
+  const sorted = matches.sort((a, b) => distanceInMeters(point, a) - distanceInMeters(point, b))
+  const nearestDistance = sorted[0] ? distanceInMeters(point, sorted[0]) : Infinity
+  return sorted
+    .filter((city) => distanceInMeters(point, city) <= nearestDistance + 20_000)
     .slice(0, 2)
 }

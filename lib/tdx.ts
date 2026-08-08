@@ -1,13 +1,17 @@
 import { distanceInMeters, type Coordinate } from './geo'
 import { findCitiesNear } from './city-lookup'
-import type { ParkingPlace, ParkingType } from '@/types/parking'
+import type { ParkingPlace, ParkingSpotStatus, ParkingType } from '@/types/parking'
 
 const API_ROOT = 'https://tdx.transportdata.tw/api/basic/v1/Parking'
 const TOKEN_URL = 'https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token'
 
 type UnknownRecord = Record<string, unknown>
 type TokenCache = { value: string; expiresAt: number }
+type JsonCache = { value: unknown; expiresAt: number }
 let tokenCache: TokenCache | null = null
+let tokenRequest: Promise<string> | null = null
+const jsonCache = new Map<string, JsonCache>()
+const pendingJson = new Map<string, Promise<unknown>>()
 
 function text(value: unknown): string | null {
   if (typeof value === 'string' && value.trim()) return value.trim()
@@ -46,6 +50,20 @@ function getId(record: UnknownRecord, type: ParkingType) {
     ? record.CarParkID ?? record.CarParkCode
     : record.ParkingSegmentID ?? record.SegmentID
   return String(raw ?? '')
+}
+
+function spotId(record: UnknownRecord) {
+  return String(record.ParkingSpotID ?? '')
+}
+
+function carSpaceCount(value: unknown): number | null {
+  if (!Array.isArray(value)) return number(value)
+  const counts = value
+    .filter((item): item is UnknownRecord => Boolean(item) && typeof item === 'object')
+    .filter((item) => Number(item.SpaceType) === 0 || Number(item.SpaceType) === 1)
+    .map((item) => number(item.NumberOfSpaces ?? item.TotalSpaces))
+    .filter((item): item is number => item !== null)
+  return counts.length ? counts.reduce((sum, item) => sum + item, 0) : null
 }
 
 function availabilityMap(payload: unknown, type: ParkingType) {
@@ -101,11 +119,14 @@ export function normalizePlaces(
     return [{
       id: `${type}:${id}`,
       type,
+      entityKind: type === 'off_street' ? 'off_street' : 'on_street_segment',
+      segmentId: type === 'on_street' ? id : null,
+      spotStatus: null,
       name,
       position: coordinates,
       distanceMeters: distanceInMeters(center, coordinates),
       address: text(basic.Address) ?? text(basic.RoadName),
-      totalSpaces: number(available.TotalSpaces ?? basic.TotalSpaces ?? basic.ParkingSpaces),
+      totalSpaces: number(available.TotalSpaces) ?? number(basic.TotalSpaces) ?? carSpaceCount(basic.ParkingSpaces),
       availableSpaces: number(available.AvailableSpaces ?? available.AvailableCarSpaces),
       serviceHours: text(basic.ServiceTime ?? basic.OperationTime),
       rateDescription: formatRate(rate.Rates ?? rate.FareDescription ?? basic.FareDescription),
@@ -115,8 +136,74 @@ export function normalizePlaces(
   })
 }
 
+function normalizedSpotStatus(record: UnknownRecord): ParkingSpotStatus {
+  const serviceStatus = Number(record.ServiceStatus)
+  if (serviceStatus === 0 || serviceStatus === 2 || Number(record.DeviceStatus) !== 1) return 'unknown'
+  if (Number(record.SpotStatus) === 2) return 'available'
+  if (Number(record.SpotStatus) === 1) return 'occupied'
+  return 'unknown'
+}
+
+export function normalizeParkingSpots(
+  staticPayload: unknown,
+  availabilityPayload: unknown,
+  segments: ParkingPlace[],
+  center: Coordinate,
+): ParkingPlace[] {
+  const statics = list(staticPayload, ['ParkingSegmentSpots'])
+  const liveRows = list(availabilityPayload, ['CurbSpotParkingAvailabilities'])
+  const liveById = new Map(liveRows.map((row) => [spotId(row), row]))
+  const segmentById = new Map(
+    segments
+      .filter((segment) => segment.entityKind === 'on_street_segment' && segment.segmentId)
+      .map((segment) => [segment.segmentId as string, segment]),
+  )
+
+  return statics.flatMap((spot) => {
+    const id = spotId(spot)
+    const segmentId = String(spot.ParkingSegmentID ?? '')
+    const spaceType = Number(spot.SpaceType)
+    if (!id || !segmentId || (spaceType !== 0 && spaceType !== 1)) return []
+    const spotPosition = position({ ParkingSegmentPosition: spot.Position }, 'on_street')
+    if (!spotPosition) return []
+
+    const segment = segmentById.get(segmentId)
+    const live = liveById.get(id)
+    const status = live ? normalizedSpotStatus(live) : 'unknown'
+    const updatedAt = live ? text(live.DataCollectTime ?? live.UpdateTime) : null
+    const segmentName = segment?.name ?? '路邊停車區'
+    return [{
+      id: `on_street_spot:${id}`,
+      type: 'on_street',
+      entityKind: 'on_street_spot',
+      segmentId,
+      spotStatus: status,
+      name: `${segmentName}・路邊車格`,
+      position: spotPosition,
+      distanceMeters: distanceInMeters(center, spotPosition),
+      address: segment?.address ?? segmentName,
+      totalSpaces: 1,
+      availableSpaces: status === 'available' ? 1 : status === 'occupied' ? 0 : null,
+      serviceHours: segment?.serviceHours ?? null,
+      rateDescription: segment?.rateDescription ?? null,
+      updatedAt,
+      freshness: freshness(updatedAt),
+    } satisfies ParkingPlace]
+  })
+}
+
 async function getToken() {
   if (tokenCache && tokenCache.expiresAt > Date.now() + 30_000) return tokenCache.value
+  if (tokenRequest) return tokenRequest
+  tokenRequest = requestToken()
+  try {
+    return await tokenRequest
+  } finally {
+    tokenRequest = null
+  }
+}
+
+async function requestToken() {
   const clientId = process.env.TDX_CLIENT_ID
   const clientSecret = process.env.TDX_CLIENT_SECRET
   if (!clientId || !clientSecret) throw new Error('TDX_NOT_CONFIGURED')
@@ -125,6 +212,7 @@ async function getToken() {
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret }),
     cache: 'no-store',
+    signal: AbortSignal.timeout(6_000),
   })
   if (!response.ok) throw new Error(`TDX_AUTH_${response.status}`)
   const payload = await response.json() as { access_token: string; expires_in?: number }
@@ -133,16 +221,47 @@ async function getToken() {
 }
 
 async function getJson(path: string, revalidate: number) {
-  const token = await getToken()
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  const cached = jsonCache.get(path)
+  if (cached && cached.expiresAt > Date.now()) return cached.value
+  const pending = pendingJson.get(path)
+  if (pending) return pending
+
+  const request = fetchJson(path, revalidate)
+  pendingJson.set(path, request)
+  try {
+    return await request
+  } catch (error) {
+    if (cached) return cached.value
+    throw error
+  } finally {
+    pendingJson.delete(path)
+  }
+}
+
+async function fetchJson(path: string, revalidate: number) {
+  let token = await getToken()
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     const response = await fetch(`${API_ROOT}${path}?%24format=JSON`, {
       headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
-      next: { revalidate },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(7_000),
     })
-    if (response.ok) return response.json()
+    if (response.ok) {
+      const value = await response.json()
+      jsonCache.set(path, { value, expiresAt: Date.now() + revalidate * 1000 })
+      return value
+    }
+    if (response.status === 401 && attempt < 1) {
+      tokenCache = null
+      token = await getToken()
+      continue
+    }
     const retryable = response.status === 429 || response.status >= 500
-    if (!retryable || attempt === 2) throw new Error(`TDX_${response.status}`)
-    await new Promise((resolve) => setTimeout(resolve, 250 * (2 ** attempt)))
+    if (!retryable || attempt === 1) throw new Error(`TDX_${response.status}`)
+    const retryAfter = Number(response.headers.get('retry-after'))
+    const requestedDelay = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 750
+    const delay = Math.min(requestedDelay, 1_500)
+    await new Promise((resolve) => setTimeout(resolve, delay))
   }
   throw new Error('TDX_UNAVAILABLE')
 }
@@ -157,8 +276,18 @@ const paths = {
     basic: (city: string) => `/OnStreet/ParkingSegment/City/${city}`,
     availability: (city: string) => `/OnStreet/ParkingSegmentAvailability/City/${city}`,
     rate: (city: string) => `/OnStreet/ParkingSegmentRate/City/${city}`,
+    spot: (city: string) => `/OnStreet/ParkingSpot/City/${city}`,
+    spotAvailability: (city: string) => `/OnStreet/ParkingSpotAvailability/City/${city}`,
   },
 } as const
+
+async function settleInBatches(tasks: Array<() => Promise<unknown>>, batchSize = 2) {
+  const results: PromiseSettledResult<unknown>[] = []
+  for (let index = 0; index < tasks.length; index += batchSize) {
+    results.push(...await Promise.allSettled(tasks.slice(index, index + batchSize).map((task) => task())))
+  }
+  return results
+}
 
 export async function fetchNearbyParking(center: Coordinate, radius: number) {
   const cities = findCitiesNear(center, radius)
@@ -167,43 +296,97 @@ export async function fetchNearbyParking(center: Coordinate, radius: number) {
 
   const groups: ParkingPlace[][] = []
   for (const city of cities) {
-    for (const type of ['off_street', 'on_street'] as const) {
-      const endpoint = paths[type]
-      let basicPayload: unknown
-      try {
-        basicPayload = await getJson(endpoint.basic(city.code), 21_600)
-      } catch {
-        warnings.push(`${city.name}的${type === 'off_street' ? '停車場' : '路邊停車'}資料暫時無法取得。`)
-        groups.push([])
-        continue
-      }
-      const details = await Promise.allSettled([
-        getJson(endpoint.availability(city.code), 60),
-        getJson(endpoint.rate(city.code), 21_600),
-      ])
-      if (details[0].status === 'rejected') warnings.push(`${city.name}的即時空位暫時未提供。`)
-      if (details[1].status === 'rejected') warnings.push(`${city.name}的收費資料暫時未提供。`)
-      groups.push(normalizePlaces(
-        basicPayload,
-        details[0].status === 'fulfilled' ? details[0].value : [],
-        details[1].status === 'fulfilled' ? details[1].value : [],
-        type,
-        center,
-      ))
+    const results = await settleInBatches([
+      () => getJson(paths.off_street.basic(city.code), 21_600),
+      () => getJson(paths.off_street.availability(city.code), 60),
+      () => getJson(paths.off_street.rate(city.code), 21_600),
+      () => getJson(paths.on_street.basic(city.code), 21_600),
+      () => getJson(paths.on_street.availability(city.code), 60),
+      () => getJson(paths.on_street.rate(city.code), 21_600),
+      () => getJson(paths.on_street.spot(city.code), 21_600),
+      () => getJson(paths.on_street.spotAvailability(city.code), 60),
+    ])
+    const value = (index: number) => results[index].status === 'fulfilled' ? results[index].value : []
+
+    if (results[0].status === 'rejected') warnings.push(`${city.name}的停車場資料暫時無法取得。`)
+    if (results[1].status === 'rejected') warnings.push(`${city.name}的停車場即時空位暫時未提供。`)
+    if (results[2].status === 'rejected') warnings.push(`${city.name}的停車場收費資料暫時未提供。`)
+    const offStreet = results[0].status === 'fulfilled'
+      ? normalizePlaces(value(0), value(1), value(2), 'off_street', center)
+      : []
+    groups.push(offStreet)
+
+    if (results[3].status === 'rejected') warnings.push(`${city.name}的路邊停車資料暫時無法取得。`)
+    if (results[4].status === 'rejected') warnings.push(`${city.name}的路段即時空位暫時未提供。`)
+    if (results[5].status === 'rejected') warnings.push(`${city.name}的路段收費資料暫時未提供。`)
+    const segments = results[3].status === 'fulfilled'
+      ? normalizePlaces(value(3), value(4), value(5), 'on_street', center)
+      : []
+    groups.push(segments)
+
+    if (results[6].status === 'rejected') warnings.push(`${city.name}的路邊停車格座標暫時未提供。`)
+    if (results[7].status === 'rejected') warnings.push(`${city.name}的路邊停車格狀態暫時未提供。`)
+    if (results[6].status === 'fulfilled') {
+      const spots = normalizeParkingSpots(value(6), value(7), segments, center)
+      const spotsBySegment = new Map<string, ParkingPlace[]>()
+      spots.forEach((spot) => {
+        if (!spot.segmentId) return
+        const group = spotsBySegment.get(spot.segmentId) ?? []
+        group.push(spot)
+        spotsBySegment.set(spot.segmentId, group)
+      })
+      const knownSegmentIds = new Set(segments.map((segment) => segment.segmentId).filter(Boolean))
+      spotsBySegment.forEach((segmentSpots, segmentId) => {
+        if (knownSegmentIds.has(segmentId)) return
+        const position = {
+          lat: segmentSpots.reduce((sum, spot) => sum + spot.position.lat, 0) / segmentSpots.length,
+          lng: segmentSpots.reduce((sum, spot) => sum + spot.position.lng, 0) / segmentSpots.length,
+        }
+        segments.push({
+          id: `on_street:${segmentId}`,
+          type: 'on_street',
+          entityKind: 'on_street_segment',
+          segmentId,
+          spotStatus: null,
+          name: '路段概況',
+          position,
+          distanceMeters: distanceInMeters(center, position),
+          address: null,
+          totalSpaces: segmentSpots.length,
+          availableSpaces: segmentSpots.filter((spot) => spot.spotStatus === 'available').length,
+          serviceHours: null,
+          rateDescription: null,
+          updatedAt: null,
+          freshness: 'unknown',
+        })
+      })
+      const countBySegment = new Map<string, number>()
+      spots.forEach((spot) => {
+        if (spot.segmentId) countBySegment.set(spot.segmentId, (countBySegment.get(spot.segmentId) ?? 0) + 1)
+      })
+      segments.forEach((segment) => {
+        const staticCount = segment.segmentId ? countBySegment.get(segment.segmentId) : undefined
+        if (staticCount !== undefined) segment.totalSpaces = staticCount
+      })
+      groups.push(spots)
     }
   }
 
   const unique = new Map<string, ParkingPlace>()
   groups.flat().filter((place) => place.distanceMeters <= radius).forEach((place) => unique.set(place.id, place))
   const nearby = [...unique.values()].sort((a, b) => a.distanceMeters - b.distanceMeters)
-  const offStreet = nearby.filter((place) => place.type === 'off_street').slice(0, 30)
-  const onStreet = nearby.filter((place) => place.type === 'on_street').slice(0, 30)
+  const offStreet = nearby.filter((place) => place.entityKind === 'off_street').slice(0, 30)
+  const onStreetSegments = nearby.filter((place) => place.entityKind === 'on_street_segment').slice(0, 30)
+  const onStreetSpots = nearby.filter((place) => place.entityKind === 'on_street_spot')
   return {
-    places: [...offStreet, ...onStreet].sort((a, b) => a.distanceMeters - b.distanceMeters),
+    places: [...offStreet, ...onStreetSegments, ...onStreetSpots].sort((a, b) => a.distanceMeters - b.distanceMeters),
     warnings: [...new Set(warnings)],
   }
 }
 
 export function resetTokenCacheForTests() {
   tokenCache = null
+  tokenRequest = null
+  jsonCache.clear()
+  pendingJson.clear()
 }

@@ -12,6 +12,9 @@ export function createDemoPlaces(center: Coordinate): ParkingPlace[] {
     return {
       id: item.id,
       type: item.type,
+      entityKind: item.type === 'off_street' ? 'off_street' as const : 'on_street_segment' as const,
+      segmentId: item.type === 'on_street' ? item.id : null,
+      spotStatus: null,
       name: item.name,
       position,
       distanceMeters: distanceInMeters(center, position),

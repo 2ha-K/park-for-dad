@@ -35,23 +35,36 @@ export function ParkingFinder() {
     setWarnings([])
     setSelected(null)
     try {
-      const response = await fetch(`/api/parking/nearby?lat=${point.lat}&lng=${point.lng}&radius=1000`)
+      const response = await fetch(`/api/parking/nearby?lat=${point.lat}&lng=${point.lng}&radius=1000`, {
+        signal: AbortSignal.timeout(12_000),
+      })
       const payload = await response.json() as NearbyParkingResponse & { message?: string }
       if (!response.ok) throw new Error(payload.message ?? '暫時找不到停車資料。')
-      setPlaces(payload.places)
       setWarnings(payload.warnings)
       setSearchCenter(point)
       setCenter(point)
-      setNoResults(payload.places.length === 0)
-      setMessage(payload.places.length ? '' : '一公里內沒有停車資料。')
+      if (payload.places.length > 0) {
+        setPlaces(payload.places)
+        setNoResults(false)
+        setMessage('')
+      } else if (payload.warnings.length > 0 && places.length > 0) {
+        setNoResults(false)
+        setMessage('資料暫時無法更新，已保留上一次的停車位置。')
+      } else {
+        setPlaces([])
+        setNoResults(true)
+        setMessage('一公里內沒有停車資料。')
+      }
     } catch (error) {
       setNoResults(false)
-      setMessage(error instanceof Error ? error.message : '暫時找不到停車資料。')
+      setMessage(error instanceof Error && error.name === 'TimeoutError'
+        ? '資料回應較慢，已保留目前的停車位置，請稍後再試。'
+        : error instanceof Error ? error.message : '暫時找不到停車資料。')
     } finally {
       setLoading(false)
       setSearching(false)
     }
-  }, [])
+  }, [places.length])
 
   const locateOnly = useCallback(() => {
     if (!navigator.geolocation) {
@@ -106,8 +119,9 @@ export function ParkingFinder() {
       <section className="map-stage" aria-label="附近停車地圖">
         <MapView center={center} userLocation={userLocation} searchCenter={searchCenter} places={places} selected={selected} onSelect={setSelected} />
         <div className="legend" aria-label="地圖圖例">
+          <span><i className="legend-segment-icon">12</i>路段概況</span>
           <span><Image src="/icons/marker-parking-lot.png" alt="" width={34} height={34} />停車場</span>
-          <span><Image src="/icons/marker-on-street.png" alt="" width={34} height={34} />路邊停車區</span>
+          <span><i className="legend-street-spot-icon">P</i>路邊停車</span>
         </div>
         <button
           className={`map-location-button ${loading ? 'is-loading' : ''}`}

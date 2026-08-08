@@ -2,16 +2,33 @@
 
 import { useEffect, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
-import type { Map as MapLibreMap, Marker as MapLibreMarker, StyleSpecification } from 'maplibre-gl'
+import type { GeoJSONSource, Map as MapLibreMap, Marker as MapLibreMarker, StyleSpecification } from 'maplibre-gl'
+import type { FeatureCollection, Point } from 'geojson'
 import { HOME_LOCATION } from '@/lib/locations'
 import type { ParkingPlace } from '@/types/parking'
+
+// Next.js emits MapLibre's worker without its shared ESM chunk, leaving every
+// GeoJSON source permanently pending. MapLibre supports a cross-origin module
+// worker and launders it through a same-origin Blob URL; pin it to our version.
+maplibregl.setWorkerUrl(
+  'https://unpkg.com/maplibre-gl@6.2.0/dist/maplibre-gl-worker.mjs',
+)
 
 type Center = { lat: number; lng: number }
 
 const SEARCH_RADIUS_METERS = 1000
+const STREET_SPOT_MIN_ZOOM = 16
+const PARKING_SOURCE_ID = 'parking-places-source'
+const LOT_LAYER_ID = 'parking-lots-layer'
+const LOT_LABEL_LAYER_ID = 'parking-lots-label-layer'
+const SEGMENT_LAYER_ID = 'parking-segments-layer'
+const SEGMENT_LABEL_LAYER_ID = 'parking-segments-label-layer'
+const SPOT_LAYER_ID = 'parking-spots-layer'
+const SELECTED_LAYER_ID = 'selected-parking-place-layer'
 
 const BASE_MAP_STYLE: StyleSpecification = {
   version: 8,
+  glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
   sources: {
     openStreetMap: {
       type: 'raster',
@@ -70,7 +87,8 @@ export default function MapView({
   const searchRadiusRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const userMarkerRef = useRef<MapLibreMarker | null>(null)
-  const parkingMarkersRef = useRef(new Map<string, { marker: MapLibreMarker; element: HTMLButtonElement }>())
+  const placesByIdRef = useRef(new Map<string, ParkingPlace>())
+  const parkingLayersReadyRef = useRef(false)
   const onSelectRef = useRef(onSelect)
   const [mapReady, setMapReady] = useState(false)
   const [mapStatus, setMapStatus] = useState('正在展開向量地圖…')
@@ -81,7 +99,6 @@ export default function MapView({
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
-    const parkingMarkers = parkingMarkersRef.current
 
     const map = new maplibregl.Map({
       container: containerRef.current,
@@ -140,8 +157,7 @@ export default function MapView({
       homeMarker.remove()
       userMarkerRef.current?.remove()
       userMarkerRef.current = null
-      parkingMarkers.forEach(({ marker }) => marker.remove())
-      parkingMarkers.clear()
+      parkingLayersReadyRef.current = false
       mapRef.current = null
       map.remove()
     }
@@ -149,44 +165,123 @@ export default function MapView({
 
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !mapReady) return
-    const parkingMarkers = parkingMarkersRef.current
+    if (!map || !mapReady || places.length === 0) return
 
-    parkingMarkers.forEach(({ marker }) => marker.remove())
-    parkingMarkers.clear()
+    placesByIdRef.current = new Map(places.map((place) => [place.id, place]))
+    const features: FeatureCollection<Point> = {
+      type: 'FeatureCollection',
+      features: places.map((place) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [place.position.lng, place.position.lat] },
+        properties: {
+          id: place.id,
+          kind: place.entityKind,
+          count: place.totalSpaces,
+          status: place.spotStatus ?? 'unknown',
+        },
+      })),
+    }
 
-    places.forEach((place) => {
-      const element = document.createElement('button')
-      element.type = 'button'
-      element.className = 'parking-map-marker'
-      element.title = place.name
-      element.setAttribute('aria-label', `${place.type === 'off_street' ? '停車場' : '路邊停車區'}：${place.name}`)
+    const existingSource = map.getSource(PARKING_SOURCE_ID) as GeoJSONSource | undefined
+    if (existingSource) {
+      existingSource.setData(features)
+      return
+    }
 
-      const image = document.createElement('img')
-      image.src = place.type === 'off_street'
-        ? '/icons/marker-parking-lot.png'
-        : '/icons/marker-on-street.png'
-      image.alt = ''
-      element.appendChild(image)
-      element.addEventListener('click', () => onSelectRef.current(place))
-
-      const marker = new maplibregl.Marker({ element, anchor: 'center' })
-        .setLngLat([place.position.lng, place.position.lat])
-        .addTo(map)
-      parkingMarkers.set(place.id, { marker, element })
+    map.addSource(PARKING_SOURCE_ID, { type: 'geojson', data: features })
+    map.addLayer({
+      id: LOT_LAYER_ID,
+      type: 'circle',
+      source: PARKING_SOURCE_ID,
+      filter: ['==', ['get', 'kind'], 'off_street'],
+      paint: {
+        'circle-radius': 13,
+        'circle-color': '#2f78c5',
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 3,
+      },
+    })
+    map.addLayer({
+      id: LOT_LABEL_LAYER_ID,
+      type: 'symbol',
+      source: PARKING_SOURCE_ID,
+      filter: ['==', ['get', 'kind'], 'off_street'],
+      layout: { 'text-field': 'P', 'text-size': 14, 'text-font': ['Open Sans Bold'], 'text-allow-overlap': true },
+      paint: { 'text-color': '#ffffff' },
+    })
+    map.addLayer({
+      id: SEGMENT_LAYER_ID,
+      type: 'circle',
+      source: PARKING_SOURCE_ID,
+      maxzoom: STREET_SPOT_MIN_ZOOM,
+      filter: ['==', ['get', 'kind'], 'on_street_segment'],
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['coalesce', ['get', 'count'], 0], 0, 12, 25, 14, 100, 17],
+        'circle-color': '#555d57',
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 3,
+      },
+    })
+    map.addLayer({
+      id: SEGMENT_LABEL_LAYER_ID,
+      type: 'symbol',
+      source: PARKING_SOURCE_ID,
+      maxzoom: STREET_SPOT_MIN_ZOOM,
+      filter: ['==', ['get', 'kind'], 'on_street_segment'],
+      layout: {
+        'text-field': ['to-string', ['coalesce', ['get', 'count'], '?']],
+        'text-size': 11,
+        'text-font': ['Open Sans Bold'],
+        'text-allow-overlap': true,
+      },
+      paint: { 'text-color': '#ffffff' },
+    })
+    map.addLayer({
+      id: SPOT_LAYER_ID,
+      type: 'circle',
+      source: PARKING_SOURCE_ID,
+      minzoom: STREET_SPOT_MIN_ZOOM,
+      filter: ['==', ['get', 'kind'], 'on_street_spot'],
+      paint: {
+        'circle-radius': 8,
+        'circle-color': '#ef8b2f',
+        'circle-stroke-color': ['match', ['get', 'status'], 'available', '#41965e', 'occupied', '#6e736f', '#d2aa5d'],
+        'circle-stroke-width': 3,
+      },
+    })
+    map.addLayer({
+      id: SELECTED_LAYER_ID,
+      type: 'circle',
+      source: PARKING_SOURCE_ID,
+      filter: ['==', ['get', 'id'], ''],
+      paint: {
+        'circle-radius': ['match', ['get', 'kind'], 'on_street_spot', 14, 21],
+        'circle-color': 'rgba(255,255,255,0)',
+        'circle-stroke-color': '#28312b',
+        'circle-stroke-width': 3,
+      },
     })
 
-    return () => {
-      parkingMarkers.forEach(({ marker }) => marker.remove())
-      parkingMarkers.clear()
+    if (!parkingLayersReadyRef.current) {
+      parkingLayersReadyRef.current = true
+      ;[LOT_LAYER_ID, SEGMENT_LAYER_ID, SPOT_LAYER_ID].forEach((layerId) => {
+        map.on('click', layerId, (event) => {
+          const id = String(event.features?.[0]?.properties?.id ?? '')
+          const place = placesByIdRef.current.get(id)
+          if (place) onSelectRef.current(place)
+        })
+        map.on('mouseenter', layerId, () => { map.getCanvas().style.cursor = 'pointer' })
+        map.on('mouseleave', layerId, () => { map.getCanvas().style.cursor = '' })
+      })
     }
   }, [mapReady, places])
 
   useEffect(() => {
-    parkingMarkersRef.current.forEach(({ element }, id) => {
-      element.classList.toggle('active', id === selected?.id)
-    })
-  }, [selected])
+    const map = mapRef.current
+    if (map && mapReady && map.getLayer(SELECTED_LAYER_ID)) {
+      map.setFilter(SELECTED_LAYER_ID, ['==', ['get', 'id'], selected?.id ?? ''])
+    }
+  }, [mapReady, selected])
 
   useEffect(() => {
     const map = mapRef.current
