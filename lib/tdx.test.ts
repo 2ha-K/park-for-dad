@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeParkingSpots, normalizePlaces } from './tdx'
+import { normalizeParkingSpots, normalizePlaces, onlyAvailableParkingSpots } from './tdx'
 
 describe('TDX normalization', () => {
   it('merges basic, availability and rate data', () => {
@@ -12,6 +12,19 @@ describe('TDX normalization', () => {
     )
     expect(places).toHaveLength(1)
     expect(places[0]).toMatchObject({ name: '測試停車場', availableSpaces: 12, totalSpaces: 50, rateDescription: '每小時 30 元', freshness: 'live' })
+  })
+
+  it('uses the TDX response-level update time when rows omit it', () => {
+    const updateTime = '2026-08-08T23:07:27+08:00'
+    const places = normalizePlaces(
+      { CarParks: [{ CarParkID: 'A1', CarParkPosition: { PositionLat: 25.033, PositionLon: 121.5654 } }] },
+      { UpdateTime: updateTime, ParkingAvailabilities: [{ CarParkID: 'A1', AvailableSpaces: 3 }] },
+      { ParkingRates: [] },
+      'off_street',
+      { lat: 25.03, lng: 121.56 },
+    )
+
+    expect(places[0].updatedAt).toBe(updateTime)
   })
   it('drops records without usable coordinates', () => {
     expect(normalizePlaces([{ CarParkID: 'bad' }], [], [], 'off_street', { lat: 25, lng: 121 })).toEqual([])
@@ -53,6 +66,20 @@ describe('TDX normalization', () => {
       { lat: 24.14, lng: 120.66 },
     )
     expect(spots[0]).toMatchObject({ spotStatus: 'unknown', availableSpaces: null, freshness: 'unknown' })
+  })
+
+  it('keeps only curb spots confirmed as available for the map', () => {
+    const spots = normalizeParkingSpots(
+      [{ ParkingSpotID: 'A', ParkingSegmentID: 'S1', SpaceType: 0, Position: { PositionLat: 25.03, PositionLon: 121.56 } },
+        { ParkingSpotID: 'B', ParkingSegmentID: 'S1', SpaceType: 0, Position: { PositionLat: 25.031, PositionLon: 121.561 } },
+        { ParkingSpotID: 'C', ParkingSegmentID: 'S1', SpaceType: 0, Position: { PositionLat: 25.032, PositionLon: 121.562 } }],
+      [{ ParkingSpotID: 'A', SpotStatus: 2, ServiceStatus: 1, DeviceStatus: 1 },
+        { ParkingSpotID: 'B', SpotStatus: 1, ServiceStatus: 1, DeviceStatus: 1 }],
+      [],
+      { lat: 25.03, lng: 121.56 },
+    )
+
+    expect(onlyAvailableParkingSpots(spots).map((spot) => spot.id)).toEqual(['on_street_spot:A'])
   })
 
   it('uses a valid spot status when a city sends a nonstandard service code', () => {

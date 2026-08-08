@@ -21,7 +21,7 @@ export function isTaiwanCoordinate({ lat, lng }: Coordinate): boolean {
 export function parseNearbyQuery(params: URLSearchParams) {
   const lat = Number(params.get('lat'))
   const lng = Number(params.get('lng'))
-  const requestedRadius = Number(params.get('radius') ?? 3000)
+  const requestedRadius = Number(params.get('radius') ?? 500)
 
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || !isTaiwanCoordinate({ lat, lng })) {
     throw new Error('請提供台灣範圍內的有效座標。')

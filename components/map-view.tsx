@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, Map as MapLibreMap, Marker as MapLibreMarker, StyleSpecification } from 'maplibre-gl'
+import type { ExpressionSpecification } from '@maplibre/maplibre-gl-style-spec'
 import type { FeatureCollection, Point } from 'geojson'
 import { HOME_LOCATION } from '@/lib/locations'
 import type { ParkingPlace } from '@/types/parking'
@@ -16,15 +17,17 @@ maplibregl.setWorkerUrl(
 
 type Center = { lat: number; lng: number }
 
-const SEARCH_RADIUS_METERS = 1000
-const STREET_SPOT_MIN_ZOOM = 16
+const SEARCH_RADIUS_METERS = 500
+const SEGMENT_SEARCH_RADIUS_METERS = 1000
+const STREET_SPOT_MIN_ZOOM = 15.2
 const PARKING_SOURCE_ID = 'parking-places-source'
+const STREET_SPOT_IMAGE_ID = 'marker-on-street'
 const LOT_LAYER_ID = 'parking-lots-layer'
 const LOT_LABEL_LAYER_ID = 'parking-lots-label-layer'
 const SEGMENT_LAYER_ID = 'parking-segments-layer'
 const SEGMENT_LABEL_LAYER_ID = 'parking-segments-label-layer'
+const SPOT_BACKDROP_LAYER_ID = 'parking-spots-backdrop-layer'
 const SPOT_LAYER_ID = 'parking-spots-layer'
-const SELECTED_LAYER_ID = 'selected-parking-place-layer'
 
 const BASE_MAP_STYLE: StyleSpecification = {
   version: 8,
@@ -68,6 +71,24 @@ function createUserElement() {
   return element
 }
 
+function resizeStreetMarker(image: HTMLImageElement | ImageBitmap) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 72
+  canvas.height = 72
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('無法處理路邊停車圖示。')
+  context.drawImage(image, 0, 0, canvas.width, canvas.height)
+  return context.getImageData(0, 0, canvas.width, canvas.height)
+}
+
+function createSelectionPulseElement() {
+  const element = document.createElement('div')
+  element.className = 'selection-pulse'
+  element.setAttribute('aria-hidden', 'true')
+  element.innerHTML = '<i></i><i></i>'
+  return element
+}
+
 export default function MapView({
   center,
   userLocation,
@@ -75,6 +96,7 @@ export default function MapView({
   places,
   selected,
   onSelect,
+  onClearSelection,
 }: {
   center: Center
   userLocation: Center | null
@@ -82,23 +104,29 @@ export default function MapView({
   places: ParkingPlace[]
   selected: ParkingPlace | null
   onSelect: (place: ParkingPlace) => void
+  onClearSelection: () => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const searchRadiusRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const userMarkerRef = useRef<MapLibreMarker | null>(null)
+  const selectionMarkerRef = useRef<MapLibreMarker | null>(null)
   const placesByIdRef = useRef(new Map<string, ParkingPlace>())
-  const parkingLayersReadyRef = useRef(false)
+  const boundLayerIdsRef = useRef(new Set<string>())
   const onSelectRef = useRef(onSelect)
+  const onClearSelectionRef = useRef(onClearSelection)
   const [mapReady, setMapReady] = useState(false)
   const [mapStatus, setMapStatus] = useState('正在展開向量地圖…')
 
   useEffect(() => {
     onSelectRef.current = onSelect
-  }, [onSelect])
+    onClearSelectionRef.current = onClearSelection
+  }, [onClearSelection, onSelect])
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
+    setMapReady(false)
+    const boundLayerIds = boundLayerIdsRef.current
 
     const map = new maplibregl.Map({
       container: containerRef.current,
@@ -120,6 +148,10 @@ export default function MapView({
     mapRef.current = map
     map.touchZoomRotate.disableRotation()
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right')
+    map.on('movestart', () => onClearSelectionRef.current())
+    map.on('click', (event) => {
+      if (!event.defaultPrevented) onClearSelectionRef.current()
+    })
 
     const homeMarker = new maplibregl.Marker({ element: createHomeElement(), anchor: 'center' })
       .setLngLat([HOME_LOCATION.lng, HOME_LOCATION.lat])
@@ -140,6 +172,12 @@ export default function MapView({
       try {
         if (mapRef.current !== map) return
 
+        if (!map.hasImage(STREET_SPOT_IMAGE_ID)) {
+          const markerImage = await map.loadImage('/icons/marker-on-street.png')
+          if (mapRef.current !== map) return
+          map.addImage(STREET_SPOT_IMAGE_ID, resizeStreetMarker(markerImage.data))
+        }
+
         window.clearTimeout(loadTimeout)
         setMapStatus('')
         setMapReady(true)
@@ -157,7 +195,9 @@ export default function MapView({
       homeMarker.remove()
       userMarkerRef.current?.remove()
       userMarkerRef.current = null
-      parkingLayersReadyRef.current = false
+      selectionMarkerRef.current?.remove()
+      selectionMarkerRef.current = null
+      boundLayerIds.clear()
       mapRef.current = null
       map.remove()
     }
@@ -165,18 +205,25 @@ export default function MapView({
 
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !mapReady || places.length === 0) return
+    if (!map || !mapReady || !map.isStyleLoaded() || places.length === 0) return
 
-    placesByIdRef.current = new Map(places.map((place) => [place.id, place]))
+    const visiblePlaces = places.filter((place) => (
+      place.distanceMeters <= (place.entityKind === 'on_street_segment'
+        ? SEGMENT_SEARCH_RADIUS_METERS
+        : SEARCH_RADIUS_METERS)
+    ))
+    placesByIdRef.current = new Map(visiblePlaces.map((place) => [place.id, place]))
     const features: FeatureCollection<Point> = {
       type: 'FeatureCollection',
-      features: places.map((place) => ({
+      features: visiblePlaces.map((place) => ({
         type: 'Feature',
         geometry: { type: 'Point', coordinates: [place.position.lng, place.position.lat] },
         properties: {
           id: place.id,
           kind: place.entityKind,
-          count: place.totalSpaces,
+          count: place.entityKind === 'on_street_segment'
+            ? place.availableSpaces ?? place.totalSpaces
+            : place.totalSpaces,
           status: place.spotStatus ?? 'unknown',
         },
       })),
@@ -185,11 +232,11 @@ export default function MapView({
     const existingSource = map.getSource(PARKING_SOURCE_ID) as GeoJSONSource | undefined
     if (existingSource) {
       existingSource.setData(features)
-      return
+    } else {
+      map.addSource(PARKING_SOURCE_ID, { type: 'geojson', data: features })
     }
 
-    map.addSource(PARKING_SOURCE_ID, { type: 'geojson', data: features })
-    map.addLayer({
+    if (!map.getLayer(LOT_LAYER_ID)) map.addLayer({
       id: LOT_LAYER_ID,
       type: 'circle',
       source: PARKING_SOURCE_ID,
@@ -201,15 +248,15 @@ export default function MapView({
         'circle-stroke-width': 3,
       },
     })
-    map.addLayer({
+    if (!map.getLayer(LOT_LABEL_LAYER_ID)) map.addLayer({
       id: LOT_LABEL_LAYER_ID,
       type: 'symbol',
       source: PARKING_SOURCE_ID,
       filter: ['==', ['get', 'kind'], 'off_street'],
-      layout: { 'text-field': 'P', 'text-size': 14, 'text-font': ['Open Sans Bold'], 'text-allow-overlap': true },
+      layout: { 'text-field': 'P', 'text-size': 14, 'text-font': ['Noto Sans Regular'], 'text-allow-overlap': true },
       paint: { 'text-color': '#ffffff' },
     })
-    map.addLayer({
+    if (!map.getLayer(SEGMENT_LAYER_ID)) map.addLayer({
       id: SEGMENT_LAYER_ID,
       type: 'circle',
       source: PARKING_SOURCE_ID,
@@ -222,7 +269,7 @@ export default function MapView({
         'circle-stroke-width': 3,
       },
     })
-    map.addLayer({
+    if (!map.getLayer(SEGMENT_LABEL_LAYER_ID)) map.addLayer({
       id: SEGMENT_LABEL_LAYER_ID,
       type: 'symbol',
       source: PARKING_SOURCE_ID,
@@ -231,55 +278,90 @@ export default function MapView({
       layout: {
         'text-field': ['to-string', ['coalesce', ['get', 'count'], '?']],
         'text-size': 11,
-        'text-font': ['Open Sans Bold'],
+        'text-font': ['Noto Sans Regular'],
         'text-allow-overlap': true,
       },
       paint: { 'text-color': '#ffffff' },
     })
-    map.addLayer({
-      id: SPOT_LAYER_ID,
+    if (!map.getLayer(SPOT_BACKDROP_LAYER_ID)) map.addLayer({
+      id: SPOT_BACKDROP_LAYER_ID,
       type: 'circle',
       source: PARKING_SOURCE_ID,
       minzoom: STREET_SPOT_MIN_ZOOM,
-      filter: ['==', ['get', 'kind'], 'on_street_spot'],
+      filter: ['all',
+        ['==', ['get', 'kind'], 'on_street_spot'],
+        ['==', ['get', 'status'], 'available'],
+      ],
       paint: {
-        'circle-radius': 8,
+        'circle-radius': 11,
         'circle-color': '#ef8b2f',
-        'circle-stroke-color': ['match', ['get', 'status'], 'available', '#41965e', 'occupied', '#6e736f', '#d2aa5d'],
+        'circle-stroke-color': '#ffffff',
         'circle-stroke-width': 3,
       },
     })
-    map.addLayer({
-      id: SELECTED_LAYER_ID,
-      type: 'circle',
+    if (!map.getLayer(SPOT_LAYER_ID)) map.addLayer({
+      id: SPOT_LAYER_ID,
+      type: 'symbol',
       source: PARKING_SOURCE_ID,
-      filter: ['==', ['get', 'id'], ''],
-      paint: {
-        'circle-radius': ['match', ['get', 'kind'], 'on_street_spot', 14, 21],
-        'circle-color': 'rgba(255,255,255,0)',
-        'circle-stroke-color': '#28312b',
-        'circle-stroke-width': 3,
+      minzoom: STREET_SPOT_MIN_ZOOM,
+      filter: ['all',
+        ['==', ['get', 'kind'], 'on_street_spot'],
+        ['==', ['get', 'status'], 'available'],
+      ],
+      layout: {
+        'icon-image': STREET_SPOT_IMAGE_ID,
+        'icon-size': 1,
+        'icon-anchor': 'center',
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
       },
     })
-
-    if (!parkingLayersReadyRef.current) {
-      parkingLayersReadyRef.current = true
-      ;[LOT_LAYER_ID, SEGMENT_LAYER_ID, SPOT_LAYER_ID].forEach((layerId) => {
+    ;[LOT_LAYER_ID, SEGMENT_LAYER_ID, SPOT_BACKDROP_LAYER_ID, SPOT_LAYER_ID].forEach((layerId) => {
+      if (!boundLayerIdsRef.current.has(layerId)) {
+        boundLayerIdsRef.current.add(layerId)
         map.on('click', layerId, (event) => {
+          event.preventDefault()
           const id = String(event.features?.[0]?.properties?.id ?? '')
           const place = placesByIdRef.current.get(id)
           if (place) onSelectRef.current(place)
         })
         map.on('mouseenter', layerId, () => { map.getCanvas().style.cursor = 'pointer' })
         map.on('mouseleave', layerId, () => { map.getCanvas().style.cursor = '' })
-      })
-    }
+      }
+    })
+
   }, [mapReady, places])
 
   useEffect(() => {
     const map = mapRef.current
-    if (map && mapReady && map.getLayer(SELECTED_LAYER_ID)) {
-      map.setFilter(SELECTED_LAYER_ID, ['==', ['get', 'id'], selected?.id ?? ''])
+    if (!map || !mapReady || !map.getLayer(LOT_LAYER_ID)) return
+
+    const selectedId = selected?.id ?? ''
+    const isSelected: ExpressionSpecification = ['==', ['get', 'id'], selectedId]
+    map.setPaintProperty(LOT_LAYER_ID, 'circle-radius', ['case', isSelected, 17, 13])
+    map.setPaintProperty(SEGMENT_LAYER_ID, 'circle-radius', [
+      'case',
+      isSelected,
+      21,
+      ['interpolate', ['linear'], ['coalesce', ['get', 'count'], 0], 0, 12, 25, 14, 100, 17],
+    ])
+    map.setPaintProperty(SPOT_BACKDROP_LAYER_ID, 'circle-radius', ['case', isSelected, 14, 11])
+    map.setLayoutProperty(SPOT_LAYER_ID, 'icon-size', ['case', isSelected, 1.22, 1])
+
+    if (!selected) {
+      selectionMarkerRef.current?.remove()
+      selectionMarkerRef.current = null
+      return
+    }
+
+    let selectionMarker = selectionMarkerRef.current
+    if (!selectionMarker) {
+      selectionMarker = new maplibregl.Marker({ element: createSelectionPulseElement(), anchor: 'center' })
+        .setLngLat([selected.position.lng, selected.position.lat])
+        .addTo(map)
+      selectionMarkerRef.current = selectionMarker
+    } else {
+      selectionMarker.setLngLat([selected.position.lng, selected.position.lat])
     }
   }, [mapReady, selected])
 
@@ -307,7 +389,7 @@ export default function MapView({
     map.fitBounds([
       [center.lng - longitudeRadius, center.lat - latitudeRadius],
       [center.lng + longitudeRadius, center.lat + latitudeRadius],
-    ], { padding: 34, maxZoom: 15, duration: 650 })
+    ], { padding: 34, maxZoom: 16, duration: 650 })
   }, [center, mapReady, searchCenter, userLocation])
 
   useEffect(() => {

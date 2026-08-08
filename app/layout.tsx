@@ -3,7 +3,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: '爸，這裡有位｜附近停車地圖',
+  title: '荳荳車位｜附近停車地圖',
   description: '一鍵找到附近的路邊停車區與停車場。',
 }
 

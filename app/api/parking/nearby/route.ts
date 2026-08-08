@@ -17,7 +17,7 @@ export async function GET(request: Request) {
   let warnings: string[] = []
 
   if (!process.env.TDX_CLIENT_ID || !process.env.TDX_CLIENT_SECRET) {
-    places = createDemoPlaces(center)
+    places = createDemoPlaces(center).filter((place) => place.distanceMeters <= query.radius)
     warnings = ['目前使用示範資料；請設定 TDX_CLIENT_ID 與 TDX_CLIENT_SECRET 以取得真實停車資訊。']
   } else {
     try {

@@ -45,6 +45,12 @@ function list(payload: unknown, keys: string[]): UnknownRecord[] {
   return []
 }
 
+function payloadUpdateTime(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null
+  const record = payload as UnknownRecord
+  return text(record.DataCollectTime ?? record.UpdateTime ?? record.SrcUpdateTime)
+}
+
 function getId(record: UnknownRecord, type: ParkingType) {
   const raw = type === 'off_street'
     ? record.CarParkID ?? record.CarParkCode
@@ -107,6 +113,7 @@ export function normalizePlaces(
   const basics = list(basicPayload, type === 'off_street' ? ['CarParks'] : ['ParkingSegments'])
   const availabilities = availabilityMap(availabilityPayload, type)
   const rates = rateMap(ratePayload, type)
+  const batchUpdatedAt = payloadUpdateTime(availabilityPayload) ?? payloadUpdateTime(basicPayload)
 
   return basics.flatMap((basic) => {
     const id = getId(basic, type)
@@ -114,7 +121,9 @@ export function normalizePlaces(
     if (!id || !coordinates) return []
     const available = availabilities.get(id) ?? {}
     const rate = rates.get(id) ?? {}
-    const updatedAt = text(available.UpdateTime) ?? text(basic.UpdateTime)
+    const updatedAt = text(available.DataCollectTime ?? available.UpdateTime ?? available.SrcUpdateTime)
+      ?? text(basic.DataCollectTime ?? basic.UpdateTime ?? basic.SrcUpdateTime)
+      ?? batchUpdatedAt
     const name = text(basic.CarParkName ?? basic.ParkingSegmentName) ?? (type === 'off_street' ? '未命名停車場' : '路邊停車區')
     return [{
       id: `${type}:${id}`,
@@ -153,6 +162,7 @@ export function normalizeParkingSpots(
   const statics = list(staticPayload, ['ParkingSegmentSpots'])
   const liveRows = list(availabilityPayload, ['CurbSpotParkingAvailabilities'])
   const liveById = new Map(liveRows.map((row) => [spotId(row), row]))
+  const batchUpdatedAt = payloadUpdateTime(availabilityPayload) ?? payloadUpdateTime(staticPayload)
   const segmentById = new Map(
     segments
       .filter((segment) => segment.entityKind === 'on_street_segment' && segment.segmentId)
@@ -170,7 +180,9 @@ export function normalizeParkingSpots(
     const segment = segmentById.get(segmentId)
     const live = liveById.get(id)
     const status = live ? normalizedSpotStatus(live) : 'unknown'
-    const updatedAt = live ? text(live.DataCollectTime ?? live.UpdateTime) : null
+    const updatedAt = live
+      ? text(live.DataCollectTime ?? live.UpdateTime ?? live.SrcUpdateTime) ?? batchUpdatedAt
+      : null
     const segmentName = segment?.name ?? '路邊停車區'
     return [{
       id: `on_street_spot:${id}`,
@@ -190,6 +202,10 @@ export function normalizeParkingSpots(
       freshness: freshness(updatedAt),
     } satisfies ParkingPlace]
   })
+}
+
+export function onlyAvailableParkingSpots(spots: ParkingPlace[]) {
+  return spots.filter((spot) => spot.entityKind === 'on_street_spot' && spot.spotStatus === 'available')
 }
 
 async function getToken() {
@@ -327,7 +343,7 @@ export async function fetchNearbyParking(center: Coordinate, radius: number) {
     if (results[6].status === 'rejected') warnings.push(`${city.name}的路邊停車格座標暫時未提供。`)
     if (results[7].status === 'rejected') warnings.push(`${city.name}的路邊停車格狀態暫時未提供。`)
     if (results[6].status === 'fulfilled') {
-      const spots = normalizeParkingSpots(value(6), value(7), segments, center)
+      const spots = onlyAvailableParkingSpots(normalizeParkingSpots(value(6), value(7), segments, center))
       const spotsBySegment = new Map<string, ParkingPlace[]>()
       spots.forEach((spot) => {
         if (!spot.segmentId) return
@@ -338,6 +354,10 @@ export async function fetchNearbyParking(center: Coordinate, radius: number) {
       const knownSegmentIds = new Set(segments.map((segment) => segment.segmentId).filter(Boolean))
       spotsBySegment.forEach((segmentSpots, segmentId) => {
         if (knownSegmentIds.has(segmentId)) return
+        const updatedAt = segmentSpots
+          .map((spot) => spot.updatedAt)
+          .filter((time): time is string => Boolean(time))
+          .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null
         const position = {
           lat: segmentSpots.reduce((sum, spot) => sum + spot.position.lat, 0) / segmentSpots.length,
           lng: segmentSpots.reduce((sum, spot) => sum + spot.position.lng, 0) / segmentSpots.length,
@@ -353,21 +373,29 @@ export async function fetchNearbyParking(center: Coordinate, radius: number) {
           distanceMeters: distanceInMeters(center, position),
           address: null,
           totalSpaces: segmentSpots.length,
-          availableSpaces: segmentSpots.filter((spot) => spot.spotStatus === 'available').length,
+          availableSpaces: segmentSpots.length,
           serviceHours: null,
           rateDescription: null,
-          updatedAt: null,
-          freshness: 'unknown',
+          updatedAt,
+          freshness: freshness(updatedAt),
         })
       })
       const countBySegment = new Map<string, number>()
       spots.forEach((spot) => {
         if (spot.segmentId) countBySegment.set(spot.segmentId, (countBySegment.get(spot.segmentId) ?? 0) + 1)
       })
-      segments.forEach((segment) => {
-        const staticCount = segment.segmentId ? countBySegment.get(segment.segmentId) : undefined
-        if (staticCount !== undefined) segment.totalSpaces = staticCount
-      })
+      if (results[7].status === 'fulfilled') {
+        segments.forEach((segment) => {
+          const availableCount = segment.segmentId ? countBySegment.get(segment.segmentId) ?? 0 : 0
+          const segmentSpots = segment.segmentId ? spotsBySegment.get(segment.segmentId) ?? [] : []
+          const updatedAt = [segment.updatedAt, ...segmentSpots.map((spot) => spot.updatedAt)]
+            .filter((time): time is string => Boolean(time))
+            .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null
+          segment.availableSpaces = availableCount
+          segment.updatedAt = updatedAt
+          segment.freshness = freshness(updatedAt)
+        })
+      }
       groups.push(spots)
     }
   }
@@ -376,8 +404,11 @@ export async function fetchNearbyParking(center: Coordinate, radius: number) {
   groups.flat().filter((place) => place.distanceMeters <= radius).forEach((place) => unique.set(place.id, place))
   const nearby = [...unique.values()].sort((a, b) => a.distanceMeters - b.distanceMeters)
   const offStreet = nearby.filter((place) => place.entityKind === 'off_street').slice(0, 30)
-  const onStreetSegments = nearby.filter((place) => place.entityKind === 'on_street_segment').slice(0, 30)
-  const onStreetSpots = nearby.filter((place) => place.entityKind === 'on_street_spot')
+  const onStreetSegments = nearby
+    .filter((place) => place.entityKind === 'on_street_segment')
+    .slice(0, 60)
+  const onStreetSpots = nearby
+    .filter((place) => place.entityKind === 'on_street_spot' && place.spotStatus === 'available')
   return {
     places: [...offStreet, ...onStreetSegments, ...onStreetSpots].sort((a, b) => a.distanceMeters - b.distanceMeters),
     warnings: [...new Set(warnings)],

@@ -23,9 +23,62 @@ export function ParkingFinder() {
   const [warnings, setWarnings] = useState<string[]>([])
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(false)
+  const [locating, setLocating] = useState(false)
   const [searching, setSearching] = useState(false)
   const [noResults, setNoResults] = useState(false)
   const initialLocationRequested = useRef(false)
+  const locateIconRef = useRef<HTMLSpanElement>(null)
+  const locateAnimationRef = useRef<Animation | null>(null)
+  const locateRunRef = useRef(0)
+
+  const beginLocateRotation = useCallback(() => {
+    setLocating(true)
+    const icon = locateIconRef.current
+    if (!icon) return
+    const run = ++locateRunRef.current
+    locateAnimationRef.current?.cancel()
+    const acceleration = icon.animate(
+      [{ transform: 'rotate(0deg)' }, { transform: 'rotate(220deg)' }],
+      { duration: 720, easing: 'cubic-bezier(.55,.05,.9,.45)', fill: 'forwards' },
+    )
+    locateAnimationRef.current = acceleration
+    void acceleration.finished.then(() => {
+      if (run !== locateRunRef.current) return
+      const cruise = icon.animate(
+        [{ transform: 'rotate(220deg)' }, { transform: 'rotate(580deg)' }],
+        { duration: 680, iterations: Infinity, easing: 'linear' },
+      )
+      locateAnimationRef.current = cruise
+    }).catch(() => undefined)
+  }, [])
+
+  const finishLocateRotation = useCallback(() => {
+    const icon = locateIconRef.current
+    const animation = locateAnimationRef.current
+    ++locateRunRef.current
+    if (!icon) {
+      setLocating(false)
+      return
+    }
+    const transform = getComputedStyle(icon).transform
+    const matrix = transform === 'none' ? null : new DOMMatrixReadOnly(transform)
+    const currentAngle = matrix ? Math.atan2(matrix.b, matrix.a) * (180 / Math.PI) : 0
+    animation?.cancel()
+    const slowdown = icon.animate(
+      [
+        { transform: `rotate(${currentAngle}deg)` },
+        { transform: `rotate(${currentAngle + 300}deg)` },
+      ],
+      { duration: 950, easing: 'cubic-bezier(.12,.72,.24,1)', fill: 'forwards' },
+    )
+    locateAnimationRef.current = slowdown
+    void slowdown.finished.then(() => {
+      slowdown.cancel()
+      icon.style.transform = ''
+      locateAnimationRef.current = null
+      setLocating(false)
+    }).catch(() => setLocating(false))
+  }, [])
 
   const search = useCallback(async (point: Center) => {
     setLoading(true)
@@ -36,6 +89,7 @@ export function ParkingFinder() {
     setSelected(null)
     try {
       const response = await fetch(`/api/parking/nearby?lat=${point.lat}&lng=${point.lng}&radius=1000`, {
+        cache: 'no-store',
         signal: AbortSignal.timeout(12_000),
       })
       const payload = await response.json() as NearbyParkingResponse & { message?: string }
@@ -53,7 +107,7 @@ export function ParkingFinder() {
       } else {
         setPlaces([])
         setNoResults(true)
-        setMessage('一公里內沒有停車資料。')
+        setMessage('500 公尺內沒有停車資料。')
       }
     } catch (error) {
       setNoResults(false)
@@ -67,31 +121,30 @@ export function ParkingFinder() {
   }, [places.length])
 
   const locateOnly = useCallback(() => {
+    if (locating || loading) return
+    setMessage('')
+    beginLocateRotation()
     if (!navigator.geolocation) {
       setCenter(HOME_LOCATION)
-      setMessage('定位未開啟，已顯示家的位置。')
+      finishLocateRotation()
       return
     }
-    setLoading(true)
-    setMessage('正在確認你的位置…')
     navigator.geolocation.getCurrentPosition(
       (result) => {
         const point = { lat: result.coords.latitude, lng: result.coords.longitude }
         setUserLocation(point)
         setCenter(point)
-        setLoading(false)
         setNoResults(false)
-        setMessage('')
+        finishLocateRotation()
       },
       () => {
-        setLoading(false)
         setNoResults(false)
         setCenter(HOME_LOCATION)
-        setMessage('定位未開啟，已顯示家的位置。')
+        finishLocateRotation()
       },
       { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 },
     )
-  }, [])
+  }, [beginLocateRotation, finishLocateRotation, loading, locating])
 
   const findNearby = useCallback(() => {
     void search(userLocation ?? center)
@@ -102,6 +155,8 @@ export function ParkingFinder() {
     initialLocationRequested.current = true
     locateOnly()
   }, [locateOnly])
+
+  useEffect(() => () => locateAnimationRef.current?.cancel(), [])
 
   return (
     <main className="app-shell">
@@ -117,23 +172,23 @@ export function ParkingFinder() {
       </header>
 
       <section className="map-stage" aria-label="附近停車地圖">
-        <MapView center={center} userLocation={userLocation} searchCenter={searchCenter} places={places} selected={selected} onSelect={setSelected} />
+        <MapView center={center} userLocation={userLocation} searchCenter={searchCenter} places={places} selected={selected} onSelect={setSelected} onClearSelection={() => setSelected(null)} />
         <div className="legend" aria-label="地圖圖例">
           <span><i className="legend-segment-icon">12</i>路段概況</span>
           <span><Image src="/icons/marker-parking-lot.png" alt="" width={34} height={34} />停車場</span>
-          <span><i className="legend-street-spot-icon">P</i>路邊停車</span>
+          <span><Image src="/icons/marker-on-street.png" alt="" width={34} height={34} />路邊停車</span>
         </div>
         <button
-          className={`map-location-button ${loading ? 'is-loading' : ''}`}
+          className={`map-location-button ${locating ? 'is-locating' : ''}`}
           type="button"
           onClick={locateOnly}
-          disabled={loading}
+          disabled={loading || locating}
           aria-label="定位我的位置"
           title="定位我的位置"
         >
-          <Image src="/icons/locate-button.png" alt="" width={38} height={34} />
+          <span ref={locateIconRef} className="locate-icon"><Image src="/icons/locate-button.png" alt="" width={38} height={34} /></span>
         </button>
-        {selected && <ParkingDetail place={selected} onClose={() => setSelected(null)} />}
+        {selected && <ParkingDetail place={selected} />}
       </section>
 
       <section className="search-panel">
@@ -154,8 +209,8 @@ export function ParkingFinder() {
           </div>
         )}
         {message && <p className="status-message" aria-live="polite">{message}</p>}
-        <button className="find-button" type="button" onClick={findNearby} disabled={loading}>
-          <span>{searching ? '正在找車位' : loading ? '正在定位' : '找附近停車'}</span>
+        <button className="find-button" type="button" onClick={findNearby} disabled={loading || locating}>
+          <span>{searching ? '正在找車位' : '找附近停車'}</span>
         </button>
         {warnings.length > 0 && <details className="warnings"><summary>資料提醒</summary>{warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}
       </section>
