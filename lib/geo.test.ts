@@ -11,6 +11,7 @@ describe('geo helpers', () => {
   })
   it('validates the radius', () => {
     expect(() => parseNearbyQuery(new URLSearchParams('lat=25&lng=121&radius=100'))).toThrow(/500/)
-    expect(parseNearbyQuery(new URLSearchParams('lat=25&lng=121'))).toEqual({ lat: 25, lng: 121, radius: 2000 })
+    expect(() => parseNearbyQuery(new URLSearchParams('lat=25&lng=121&radius=3001'))).toThrow(/3000/)
+    expect(parseNearbyQuery(new URLSearchParams('lat=25&lng=121'))).toEqual({ lat: 25, lng: 121, radius: 3000 })
   })
 })

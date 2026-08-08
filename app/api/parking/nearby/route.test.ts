@@ -13,7 +13,7 @@ describe('nearby parking API', () => {
   it('returns sorted demo data when credentials are not configured', async () => {
     delete process.env.TDX_CLIENT_ID
     delete process.env.TDX_CLIENT_SECRET
-    const response = await GET(new Request('http://localhost/api/parking/nearby?lat=25.033&lng=121.5654&radius=2000'))
+    const response = await GET(new Request('http://localhost/api/parking/nearby?lat=25.033&lng=121.5654&radius=3000'))
     const payload = await response.json()
     expect(response.status).toBe(200)
     expect(payload.places).toHaveLength(3)
@@ -25,6 +25,11 @@ describe('nearby parking API', () => {
 
   it('rejects coordinates outside Taiwan', async () => {
     const response = await GET(new Request('http://localhost/api/parking/nearby?lat=35.68&lng=139.69'))
+    expect(response.status).toBe(400)
+  })
+
+  it('rejects a search radius beyond three kilometers', async () => {
+    const response = await GET(new Request('http://localhost/api/parking/nearby?lat=25.033&lng=121.5654&radius=3001'))
     expect(response.status).toBe(400)
   })
 })

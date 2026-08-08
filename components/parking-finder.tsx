@@ -31,7 +31,7 @@ export function ParkingFinder() {
     setWarnings([])
     setSelected(null)
     try {
-      const response = await fetch(`/api/parking/nearby?lat=${point.lat}&lng=${point.lng}&radius=2000`)
+      const response = await fetch(`/api/parking/nearby?lat=${point.lat}&lng=${point.lng}&radius=3000`)
       const payload = await response.json() as NearbyParkingResponse & { message?: string }
       if (!response.ok) throw new Error(payload.message ?? '暫時找不到停車資料。')
       setPlaces(payload.places)
@@ -39,7 +39,7 @@ export function ParkingFinder() {
       setSearchCenter(point)
       setCenter(point)
       setHasSearched(true)
-      setMessage(payload.places.length ? `找到 ${payload.places.length} 個附近的停車選擇。` : '這附近暫時沒有資料，移動地圖再找找看。')
+      setMessage(payload.places.length ? '找到附近的停車點，點一下就能看詳情。' : '三公里內暫時沒有停車資料，移動地圖再找找看。')
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '暫時找不到停車資料。')
     } finally {
@@ -76,9 +76,22 @@ export function ParkingFinder() {
 
       <section className="map-stage" aria-label="附近停車地圖">
         <MapView center={center} searchCenter={searchCenter} places={places} selected={selected} onSelect={setSelected} onCenterChange={setMapCenter} />
-        <div className="map-grain" aria-hidden="true" />
         <div className="legend" aria-label="地圖圖例"><span><i className="legend-lot">P</i>停車場</span><span><i className="legend-street">▥</i>路邊停車區</span></div>
         {hasSearched && <button className="map-search-button" type="button" onClick={() => search(mapCenter)} disabled={loading}>搜尋這個區域</button>}
+        <button
+          className={`map-location-button ${loading ? 'is-loading' : ''}`}
+          type="button"
+          onClick={locateAndSearch}
+          disabled={loading}
+          aria-label="定位我的位置"
+          title="定位我的位置"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <circle cx="12" cy="12" r="7" />
+            <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+          </svg>
+        </button>
         {selected && <ParkingDetail place={selected} onClose={() => setSelected(null)} />}
       </section>
 

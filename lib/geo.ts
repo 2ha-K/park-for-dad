@@ -21,13 +21,13 @@ export function isTaiwanCoordinate({ lat, lng }: Coordinate): boolean {
 export function parseNearbyQuery(params: URLSearchParams) {
   const lat = Number(params.get('lat'))
   const lng = Number(params.get('lng'))
-  const requestedRadius = Number(params.get('radius') ?? 2000)
+  const requestedRadius = Number(params.get('radius') ?? 3000)
 
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || !isTaiwanCoordinate({ lat, lng })) {
     throw new Error('請提供台灣範圍內的有效座標。')
   }
-  if (!Number.isFinite(requestedRadius) || requestedRadius < 500 || requestedRadius > 5000) {
-    throw new Error('搜尋半徑必須介於 500 至 5000 公尺。')
+  if (!Number.isFinite(requestedRadius) || requestedRadius < 500 || requestedRadius > 3000) {
+    throw new Error('搜尋半徑必須介於 500 至 3000 公尺。')
   }
   return { lat, lng, radius: Math.round(requestedRadius) }
 }

@@ -49,8 +49,7 @@ button { color: inherit; }
 .map-stage { position: relative; min-height: 520px; overflow: hidden; border: 1px solid rgba(37,40,36,.3); border-radius: var(--radius-lg); box-shadow: var(--shadow); background: #d5d7cf; }
 .map-canvas, .map-loading { width: 100%; height: 100%; min-height: 520px; }
 .map-loading { display: grid; place-items: center; color: var(--ink-soft); }
-.map-grain { position: absolute; inset: 0; z-index: 450; pointer-events: none; opacity: .14; mix-blend-mode: multiply; background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.32'/%3E%3C/svg%3E"); }
-.leaflet-tile-pane { filter: grayscale(1) contrast(.9) sepia(.08); }
+.leaflet-tile-pane { filter: saturate(.94) contrast(1.02); }
 .leaflet-control-attribution { font-size: 9px !important; opacity: .78; }
 .legend { position: absolute; z-index: 600; top: 16px; left: 16px; display: flex; gap: 7px; padding: 7px; border: 1px solid rgba(41,44,41,.2); background: rgba(247,245,239,.9); backdrop-filter: blur(12px); border-radius: 999px; box-shadow: 0 8px 28px rgba(40,42,38,.12); }
 .legend span { display: flex; gap: 6px; align-items: center; padding-right: 7px; font-size: 11px; white-space: nowrap; }
@@ -65,6 +64,13 @@ button { color: inherit; }
 @keyframes pulse { 50% { transform: scale(1.5); opacity: 0; } }
 .map-search-button { position: absolute; z-index: 650; top: 70px; left: 50%; transform: translateX(-50%); min-height: 44px; border: 1px solid var(--ink); border-radius: 999px; background: var(--panel); padding: 9px 17px; font-weight: 700; box-shadow: 0 8px 24px rgba(30,32,30,.18); cursor: pointer; }
 .map-search-button:disabled { opacity: .55; }
+.map-location-button { position: absolute; z-index: 650; right: 18px; bottom: 28px; width: 52px; height: 52px; display: grid; place-items: center; border: 1px solid rgba(41,44,41,.28); border-radius: 50%; color: var(--ink); background: rgba(247,245,239,.94); backdrop-filter: blur(12px); box-shadow: 0 8px 25px rgba(30,32,30,.22); cursor: pointer; transition: transform .18s ease, box-shadow .18s ease, background .18s ease; }
+.map-location-button:hover { transform: translateY(-2px); background: white; box-shadow: 0 12px 30px rgba(30,32,30,.26); }
+.map-location-button:focus-visible { outline: 3px solid rgba(105,115,101,.45); outline-offset: 3px; }
+.map-location-button:disabled { cursor: wait; opacity: .6; }
+.map-location-button svg { width: 25px; height: 25px; overflow: visible; fill: var(--moss); stroke: var(--ink); stroke-width: 1.7; stroke-linecap: round; }
+.map-location-button.is-loading svg { animation: locate-spin 1.2s linear infinite; }
+@keyframes locate-spin { to { transform: rotate(360deg); } }
 
 .search-panel { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px 24px; align-items: center; padding: 19px 22px; border: 1px solid var(--line); border-radius: var(--radius-md); background: rgba(247,245,239,.7); }
 .search-copy .eyebrow { font-family: Georgia, serif; color: var(--ink-soft); font-size: 10px; letter-spacing: .2em; }
@@ -95,6 +101,7 @@ footer { display: flex; justify-content: space-between; color: var(--ink-soft); 
   .map-stage, .map-canvas, .map-loading { min-height: 430px; }.map-stage { border-radius: 23px; }
   .legend { top: 10px; left: 10px; }.legend span { font-size: 10px; }.legend i { width: 22px; height: 22px; }
   .map-search-button { top: 56px; font-size: 13px; }
+  .map-location-button { right: 13px; bottom: 27px; width: 50px; height: 50px; }
   .search-panel { grid-template-columns: 1fr; gap: 13px; padding: 15px; }.search-copy { text-align: center; }.find-button { width: 100%; min-height: 60px; justify-content: center; }.warnings { text-align: left; }
   .detail-sheet { top: auto; left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 73%; padding: 22px 20px 20px; border-radius: 24px; animation-name: sheet-up; }
   @keyframes sheet-up { from { transform: translateY(40px); opacity: 0; } }

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from 'react'
 import L from 'leaflet'
-import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet'
+import { Circle, MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet'
 import type { ParkingPlace } from '@/types/parking'
 
 type Center = { lat: number; lng: number }
@@ -21,9 +21,20 @@ function userIcon() {
   return L.divIcon({ className: '', html: '<span class="user-pin"><i></i></span>', iconSize: [30, 30], iconAnchor: [15, 15] })
 }
 
-function MapController({ center, onCenterChange }: { center: Center; onCenterChange: (center: Center) => void }) {
+function MapController({ center, searchCenter, onCenterChange }: { center: Center; searchCenter: Center | null; onCenterChange: (center: Center) => void }) {
   const map = useMap()
-  useEffect(() => { map.flyTo(center, Math.max(map.getZoom(), 15), { duration: 0.8 }) }, [center, map])
+  useEffect(() => {
+    if (searchCenter) {
+      map.fitBounds(L.latLng(searchCenter).toBounds(6000), {
+        padding: [34, 34],
+        maxZoom: 14,
+        animate: true,
+        duration: 0.8,
+      })
+      return
+    }
+    map.flyTo(center, Math.max(map.getZoom(), 15), { duration: 0.8 })
+  }, [center, map, searchCenter])
   useMapEvents({ moveend: () => { const next = map.getCenter(); onCenterChange({ lat: next.lat, lng: next.lng }) } })
   return null
 }
@@ -53,7 +64,22 @@ export function MapView({
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
       />
-      <MapController center={center} onCenterChange={onCenterChange} />
+      <MapController center={center} searchCenter={searchCenter} onCenterChange={onCenterChange} />
+      {searchCenter && (
+        <Circle
+          center={searchCenter}
+          radius={3000}
+          interactive={false}
+          pathOptions={{
+            color: '#59645a',
+            weight: 2,
+            opacity: 0.75,
+            dashArray: '8 10',
+            fillColor: '#7d907f',
+            fillOpacity: 0.035,
+          }}
+        />
+      )}
       {searchCenter && <Marker position={searchCenter} icon={markerIcons.user} keyboard={false} />}
       {places.map((place) => (
         <Marker
