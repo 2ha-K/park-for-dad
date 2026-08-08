@@ -16,6 +16,7 @@ type Center = { lat: number; lng: number }
 
 export function ParkingFinder() {
   const [center, setCenter] = useState<Center>(HOME_LOCATION)
+  const [userLocation, setUserLocation] = useState<Center | null>(null)
   const [searchCenter, setSearchCenter] = useState<Center | null>(null)
   const [places, setPlaces] = useState<ParkingPlace[]>([])
   const [selected, setSelected] = useState<ParkingPlace | null>(null)
@@ -32,7 +33,7 @@ export function ParkingFinder() {
     setWarnings([])
     setSelected(null)
     try {
-      const response = await fetch(`/api/parking/nearby?lat=${point.lat}&lng=${point.lng}&radius=3000`)
+      const response = await fetch(`/api/parking/nearby?lat=${point.lat}&lng=${point.lng}&radius=1000`)
       const payload = await response.json() as NearbyParkingResponse & { message?: string }
       if (!response.ok) throw new Error(payload.message ?? '暫時找不到停車資料。')
       setPlaces(payload.places)
@@ -40,7 +41,7 @@ export function ParkingFinder() {
       setSearchCenter(point)
       setCenter(point)
       setNoResults(payload.places.length === 0)
-      setMessage(payload.places.length ? '' : '三公里內沒有停車資料。')
+      setMessage(payload.places.length ? '' : '一公里內沒有停車資料。')
     } catch (error) {
       setNoResults(false)
       setMessage(error instanceof Error ? error.message : '暫時找不到停車資料。')
@@ -49,33 +50,42 @@ export function ParkingFinder() {
     }
   }, [])
 
-  const locateAndSearch = useCallback(() => {
+  const locateOnly = useCallback(() => {
     if (!navigator.geolocation) {
       setCenter(HOME_LOCATION)
-      setSearchCenter(null)
       setMessage('定位未開啟，已顯示家的位置。')
       return
     }
     setLoading(true)
     setMessage('正在確認你的位置…')
     navigator.geolocation.getCurrentPosition(
-      (result) => search({ lat: result.coords.latitude, lng: result.coords.longitude }),
+      (result) => {
+        const point = { lat: result.coords.latitude, lng: result.coords.longitude }
+        setUserLocation(point)
+        setCenter(point)
+        setLoading(false)
+        setNoResults(false)
+        setMessage('')
+      },
       () => {
         setLoading(false)
         setNoResults(false)
         setCenter(HOME_LOCATION)
-        setSearchCenter(null)
         setMessage('定位未開啟，已顯示家的位置。')
       },
       { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 },
     )
-  }, [search])
+  }, [])
+
+  const findNearby = useCallback(() => {
+    void search(userLocation ?? center)
+  }, [center, search, userLocation])
 
   useEffect(() => {
     if (initialLocationRequested.current) return
     initialLocationRequested.current = true
-    locateAndSearch()
-  }, [locateAndSearch])
+    locateOnly()
+  }, [locateOnly])
 
   return (
     <main className="app-shell">
@@ -86,7 +96,7 @@ export function ParkingFinder() {
       </header>
 
       <section className="map-stage" aria-label="附近停車地圖">
-        <MapView center={center} searchCenter={searchCenter} places={places} selected={selected} onSelect={setSelected} />
+        <MapView center={center} userLocation={userLocation} searchCenter={searchCenter} places={places} selected={selected} onSelect={setSelected} />
         <div className="legend" aria-label="地圖圖例">
           <span><Image src="/icons/marker-parking-lot.png" alt="" width={34} height={34} />停車場</span>
           <span><Image src="/icons/marker-on-street.png" alt="" width={34} height={34} />路邊停車區</span>
@@ -94,7 +104,7 @@ export function ParkingFinder() {
         <button
           className={`map-location-button ${loading ? 'is-loading' : ''}`}
           type="button"
-          onClick={locateAndSearch}
+          onClick={locateOnly}
           disabled={loading}
           aria-label="定位我的位置"
           title="定位我的位置"
@@ -111,7 +121,7 @@ export function ParkingFinder() {
           </div>
         )}
         {message && <p className="status-message" aria-live="polite">{message}</p>}
-        <button className="find-button" type="button" onClick={locateAndSearch} disabled={loading}>
+        <button className="find-button" type="button" onClick={findNearby} disabled={loading}>
           <span>{loading ? '正在找車位' : '找附近停車'}</span>
         </button>
         {warnings.length > 0 && <details className="warnings"><summary>資料提醒</summary>{warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}

@@ -55,6 +55,11 @@ button { color: inherit; }
 .maplibregl-ctrl-attrib { font-size: 9px; opacity: .82; }
 .maplibregl-ctrl-attrib.maplibregl-compact { min-height: 22px; }
 .map-runtime-status { position: absolute; inset: 0; z-index: 500; display: grid; place-items: center; padding: 24px; color: var(--ink-soft); background: rgba(239,238,233,.76); backdrop-filter: blur(5px); text-align: center; }
+.map-search-radius { position: absolute; z-index: 320; top: 0; left: 0; box-sizing: border-box; border: 3px dashed rgba(65,75,67,.82); border-radius: 50%; background: rgba(111,135,115,.055); pointer-events: none; will-change: transform, width, height; }
+.parking-map-marker { width: 58px; height: 58px; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; filter: drop-shadow(0 6px 7px rgba(22,24,22,.34)); transition: opacity .12s ease, filter .16s ease; }
+.parking-map-marker img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.parking-map-marker.active { filter: drop-shadow(0 0 3px white) drop-shadow(0 8px 8px rgba(22,24,22,.5)); }
+.parking-map-marker:focus-visible { outline: 3px solid white; outline-offset: 2px; }
 .legend { position: absolute; z-index: 600; top: 16px; left: 16px; display: flex; gap: 7px; padding: 7px; border: 1px solid rgba(41,44,41,.2); background: rgba(247,245,239,.9); backdrop-filter: blur(12px); border-radius: 999px; box-shadow: 0 8px 28px rgba(40,42,38,.12); }
 .legend span { display: flex; gap: 2px; align-items: center; padding-right: 7px; font-size: 11px; white-space: nowrap; }
 .legend img { object-fit: contain; filter: drop-shadow(0 2px 3px rgba(24,26,24,.2)); }
