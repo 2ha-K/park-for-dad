@@ -115,6 +115,26 @@ button { color: inherit; }
 .directions-button { min-height: 58px; display: grid; grid-template-columns: 34px 1fr auto; gap: 10px; align-items: center; padding: 0 15px; border-radius: 16px; color: white; background: var(--asphalt); text-decoration: none; font-weight: 800; }.directions-button img { width: 30px; height: 30px; object-fit: contain; }.directions-button span { font-size: 14px; }.directions-button b { font-size: 22px; font-weight: 400; }
 footer { display: flex; justify-content: space-between; color: var(--ink-soft); font-size: 10px; letter-spacing: .05em; }
 
+.letter-modal { position: fixed; z-index: 5000; inset: 0; display: grid; place-items: center; padding: clamp(16px, 4vw, 46px); background: rgba(30,32,30,.55); backdrop-filter: blur(9px) saturate(.75); animation: letter-backdrop-in .24s ease both; }
+@keyframes letter-backdrop-in { from { opacity: 0; } }
+.letter-paper { position: relative; width: min(760px, 100%); max-height: calc(100dvh - 32px); overflow: auto; padding: clamp(32px, 5vw, 58px); border: 1px solid rgba(72,66,55,.25); border-radius: 8px 28px 10px 24px; color: #33342f; background-color: #f8f3e8; background-image: linear-gradient(90deg, transparent 0 51px, rgba(173,103,94,.14) 51px 53px, transparent 53px), repeating-linear-gradient(0deg, transparent 0 31px, rgba(91,103,93,.09) 31px 32px); box-shadow: 0 34px 90px rgba(18,20,18,.38), inset 0 0 80px rgba(139,119,85,.08); transform: rotate(-.35deg); animation: letter-open .42s cubic-bezier(.18,.76,.22,1) both; }
+.letter-paper::before { content: ''; position: absolute; top: 18px; right: 82px; width: 72px; height: 72px; border: 2px solid rgba(91,82,67,.22); border-radius: 50%; transform: rotate(11deg); box-shadow: inset 0 0 0 5px #f8f3e8, inset 0 0 0 7px rgba(91,82,67,.14); pointer-events: none; }
+.letter-paper::after { content: 'TAIWAN · 08.08'; position: absolute; top: 49px; right: 63px; color: rgba(73,69,60,.42); font: 700 8px/1 Georgia, serif; letter-spacing: .12em; transform: rotate(11deg); pointer-events: none; }
+@keyframes letter-open { from { opacity: 0; transform: translateY(34px) rotate(-1.2deg) scale(.97); } }
+.letter-close { position: sticky; z-index: 2; top: 0; float: right; width: 48px; height: 48px; margin: -15px -15px 0 16px; border: 1px solid rgba(52,54,49,.25); border-radius: 50%; color: var(--ink); background: rgba(248,243,232,.9); box-shadow: 0 6px 17px rgba(55,51,43,.12); font: 300 31px/1 Georgia, serif; cursor: pointer; transition: transform .18s ease, background .18s ease; }
+.letter-close:hover { transform: rotate(7deg) scale(1.04); background: #fffdf7; }
+.letter-close:focus-visible { outline: 3px solid rgba(80,89,78,.35); outline-offset: 3px; }
+.letter-heading { margin-bottom: 27px; }
+.letter-kicker { display: block; margin-bottom: 8px; color: #777165; font: 700 10px/1.4 Georgia, serif; letter-spacing: .18em; }
+.letter-heading h2 { margin: 0; font-family: "Noto Serif TC", "PMingLiU", serif; font-size: clamp(29px, 5vw, 43px); font-weight: 700; letter-spacing: .07em; }
+.letter-rule { display: block; width: 86px; margin-top: 15px; border-top: 3px double rgba(63,67,60,.42); }
+.letter-layout { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 26px; align-items: end; }
+.letter-copy { min-height: 300px; color: #45473f; white-space: pre-line; font-family: "Iansui", "Noto Serif TC", "Microsoft JhengHei", sans-serif; font-size: 15px; line-height: 1.95; letter-spacing: .035em; }
+.letter-illustration { align-self: end; margin: 0 -18px -4px 0; transform: rotate(1.5deg); }
+.letter-illustration img { width: 100%; height: auto; display: block; filter: drop-shadow(0 13px 13px rgba(47,43,37,.15)); image-rendering: auto; }
+.letter-signoff { margin-top: 28px; padding-top: 15px; border-top: 1px solid rgba(76,75,67,.2); display: flex; align-items: baseline; justify-content: space-between; color: #55564f; font-size: 12px; letter-spacing: .08em; }
+.letter-signoff b { font: italic 700 17px/1 Georgia, serif; letter-spacing: .04em; }
+
 @media (max-width: 720px) {
   .app-shell { padding: 12px 12px 10px; grid-template-rows: auto minmax(430px, 1fr) auto auto; gap: 11px; }
   .brand-bar { min-height: 76px; gap: 12px; }.brand-mark { width: 72px; height: 72px; flex-basis: 72px; border-radius: 20px; }.brand-logo { width: 68px; height: 63px; }.brand-bar p { font-size: 10px; }.brand-bar h1 { font-size: 23px; }.gift-tag { display: none; }.letter-button { width: 48px; height: 48px; border-radius: 16px; }.letter-button img { width: 41px; height: 35px; }
@@ -126,6 +146,15 @@ footer { display: flex; justify-content: space-between; color: var(--ink-soft); 
   @keyframes sheet-up { from { transform: translateY(40px); opacity: 0; } }
   .detail-sheet::before { content: ''; display: block; width: 40px; height: 4px; margin: -12px auto 15px; border-radius: 5px; background: var(--stone); }
   .detail-sheet h2 { font-size: 24px; } footer { padding: 0 4px; }
+  .letter-modal { padding: 10px; }
+  .letter-paper { max-height: calc(100dvh - 20px); padding: 31px 24px 26px; border-radius: 7px 21px 8px 18px; background-image: repeating-linear-gradient(0deg, transparent 0 31px, rgba(91,103,93,.09) 31px 32px); transform: none; }
+  .letter-paper::before, .letter-paper::after { display: none; }
+  .letter-close { width: 44px; height: 44px; margin: -13px -10px 0 12px; }
+  .letter-heading { margin-bottom: 21px; }.letter-heading h2 { font-size: 29px; }
+  .letter-layout { grid-template-columns: 1fr; gap: 8px; }
+  .letter-copy { min-height: 0; font-size: 14px; line-height: 1.9; }
+  .letter-illustration { width: 158px; margin: 2px auto -2px; }
+  .letter-signoff { margin-top: 18px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

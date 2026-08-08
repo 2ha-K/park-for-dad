@@ -5,6 +5,9 @@ import './globals.css'
 export const metadata: Metadata = {
   title: '荳荳車位｜附近停車地圖',
   description: '一鍵找到附近的路邊停車區與停車場。',
+  icons: {
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
 }
 
 export const viewport: Viewport = {

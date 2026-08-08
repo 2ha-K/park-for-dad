@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic'
 import Image from 'next/image'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ParkingDetail } from './parking-detail'
+import { FatherLetter } from './father-letter'
 import { HOME_LOCATION } from '@/lib/locations'
 import type { NearbyParkingResponse, ParkingPlace } from '@/types/parking'
 
@@ -26,6 +27,7 @@ export function ParkingFinder() {
   const [locating, setLocating] = useState(false)
   const [searching, setSearching] = useState(false)
   const [noResults, setNoResults] = useState(false)
+  const [letterOpen, setLetterOpen] = useState(false)
   const initialLocationRequested = useRef(false)
   const locateIconRef = useRef<HTMLSpanElement>(null)
   const locateAnimationRef = useRef<Animation | null>(null)
@@ -162,10 +164,18 @@ export function ParkingFinder() {
     <main className="app-shell">
       <header className="brand-bar">
         <div className="brand-mark"><Image className="brand-logo" src="/icons/logo-schnauzer.png" alt="雪納瑞" width={96} height={88} priority /></div>
-        <div><p>給爸爸的停車小幫手</p><h1>爸，這裡有位</h1></div>
+        <div><p>給爸爸的停車小幫手</p><h1>荳荳車位</h1></div>
         <div className="header-actions">
           <span className="gift-tag">FATHER’S DAY</span>
-          <button className="letter-button" type="button" aria-label="給爸爸的信（即將推出）" title="給爸爸的信（即將推出）">
+          <button
+            className="letter-button"
+            type="button"
+            onClick={() => setLetterOpen(true)}
+            aria-label="打開給爸爸的信"
+            aria-haspopup="dialog"
+            aria-expanded={letterOpen}
+            title="給爸爸的信"
+          >
             <Image src="/icons/letter-transparent.png" alt="" width={56} height={46} />
           </button>
         </div>
@@ -215,6 +225,7 @@ export function ParkingFinder() {
         {warnings.length > 0 && <details className="warnings"><summary>資料提醒</summary>{warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}
       </section>
       <footer><span>資料來源 TDX 運輸資料流通服務</span><span>慢慢開，平安到。</span></footer>
+      <FatherLetter open={letterOpen} onClose={() => setLetterOpen(false)} />
     </main>
   )
 }
