@@ -2,20 +2,20 @@
 
 import dynamic from 'next/dynamic'
 import Image from 'next/image'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ParkingDetail } from './parking-detail'
+import { HOME_LOCATION } from '@/lib/locations'
 import type { NearbyParkingResponse, ParkingPlace } from '@/types/parking'
 
-const MapView = dynamic(() => import('./map-view').then((module) => module.MapView), {
+const MapView = dynamic(() => import('./map-view'), {
   ssr: false,
   loading: () => <div className="map-loading">正在攤開地圖…</div>,
 })
 
 type Center = { lat: number; lng: number }
-const TAIWAN_CENTER = { lat: 23.75, lng: 120.95 }
 
 export function ParkingFinder() {
-  const [center, setCenter] = useState<Center>(TAIWAN_CENTER)
+  const [center, setCenter] = useState<Center>(HOME_LOCATION)
   const [searchCenter, setSearchCenter] = useState<Center | null>(null)
   const [places, setPlaces] = useState<ParkingPlace[]>([])
   const [selected, setSelected] = useState<ParkingPlace | null>(null)
@@ -23,6 +23,7 @@ export function ParkingFinder() {
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(false)
   const [noResults, setNoResults] = useState(false)
+  const initialLocationRequested = useRef(false)
 
   const search = useCallback(async (point: Center) => {
     setLoading(true)
@@ -48,9 +49,11 @@ export function ParkingFinder() {
     }
   }, [])
 
-  function locateAndSearch() {
+  const locateAndSearch = useCallback(() => {
     if (!navigator.geolocation) {
-      setMessage('這個瀏覽器不支援定位。')
+      setCenter(HOME_LOCATION)
+      setSearchCenter(null)
+      setMessage('定位未開啟，已顯示家的位置。')
       return
     }
     setLoading(true)
@@ -60,11 +63,19 @@ export function ParkingFinder() {
       () => {
         setLoading(false)
         setNoResults(false)
-        setMessage('無法取得目前位置，請確認定位權限。')
+        setCenter(HOME_LOCATION)
+        setSearchCenter(null)
+        setMessage('定位未開啟，已顯示家的位置。')
       },
       { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 },
     )
-  }
+  }, [search])
+
+  useEffect(() => {
+    if (initialLocationRequested.current) return
+    initialLocationRequested.current = true
+    locateAndSearch()
+  }, [locateAndSearch])
 
   return (
     <main className="app-shell">

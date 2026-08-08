@@ -3,17 +3,27 @@
 import { useEffect, useMemo } from 'react'
 import L from 'leaflet'
 import { Circle, MapContainer, Marker, TileLayer, useMap } from 'react-leaflet'
+import { HOME_LOCATION } from '@/lib/locations'
 import type { ParkingPlace } from '@/types/parking'
 
 type Center = { lat: number; lng: number }
 
 function icon(type: ParkingPlace['type'], active: boolean) {
-  const size = active ? 82 : 72
+  const size = 72
   return L.icon({
     iconUrl: type === 'off_street' ? '/icons/marker-parking-lot.png' : '/icons/marker-on-street.png',
     className: `parking-image-marker ${active ? 'active' : ''}`,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
+  })
+}
+
+function homeIcon() {
+  return L.divIcon({
+    className: 'home-marker-shell',
+    html: '<span class="home-marker" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 11.2 12 4l9 7.2v8.3a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19.5Z"/><path d="M9 21v-6h6v6"/></svg></span>',
+    iconSize: [50, 50],
+    iconAnchor: [25, 25],
   })
 }
 
@@ -43,7 +53,7 @@ function MapController({ center, searchCenter }: { center: Center; searchCenter:
   return null
 }
 
-export function MapView({
+export default function MapView({
   center,
   searchCenter,
   places,
@@ -58,15 +68,33 @@ export function MapView({
 }) {
   const markerIcons = useMemo(() => ({
     off: icon('off_street', false), street: icon('on_street', false),
-    activeOff: icon('off_street', true), activeStreet: icon('on_street', true), user: userIcon(),
+    activeOff: icon('off_street', true), activeStreet: icon('on_street', true), user: userIcon(), home: homeIcon(),
   }), [])
   return (
-    <MapContainer center={center} zoom={15} minZoom={7} scrollWheelZoom className="map-canvas" zoomControl={false}>
+    <MapContainer
+      center={center}
+      zoom={15}
+      minZoom={7}
+      scrollWheelZoom
+      zoomSnap={0.25}
+      zoomDelta={0.25}
+      wheelDebounceTime={24}
+      wheelPxPerZoomLevel={320}
+      zoomAnimation
+      fadeAnimation
+      markerZoomAnimation
+      className="map-canvas"
+      zoomControl={false}
+    >
       <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+        updateWhenZooming={false}
+        updateWhenIdle
+        keepBuffer={4}
       />
       <MapController center={center} searchCenter={searchCenter} />
+      <Marker position={HOME_LOCATION} icon={markerIcons.home} keyboard={false} title="家" zIndexOffset={300} />
       {searchCenter && (
         <Circle
           center={searchCenter}
