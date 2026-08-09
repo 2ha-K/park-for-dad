@@ -24,6 +24,7 @@ export function createDemoPlaces(center: Coordinate): ParkingPlace[] {
       serviceHours: '24 小時營業',
       rateDescription: item.rate,
       updatedAt: new Date().toISOString(),
+      spotUpdatedAt: null,
       freshness: 'live' as const,
     }
   }).sort((a, b) => a.distanceMeters - b.distanceMeters)

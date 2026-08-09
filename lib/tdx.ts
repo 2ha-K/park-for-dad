@@ -140,6 +140,7 @@ export function normalizePlaces(
       serviceHours: text(basic.ServiceTime ?? basic.OperationTime),
       rateDescription: formatRate(rate.Rates ?? rate.FareDescription ?? basic.FareDescription),
       updatedAt,
+      spotUpdatedAt: null,
       freshness: freshness(updatedAt),
     } satisfies ParkingPlace]
   })
@@ -180,9 +181,10 @@ export function normalizeParkingSpots(
     const segment = segmentById.get(segmentId)
     const live = liveById.get(id)
     const status = live ? normalizedSpotStatus(live) : 'unknown'
-    const updatedAt = live
-      ? text(live.DataCollectTime ?? live.UpdateTime ?? live.SrcUpdateTime) ?? batchUpdatedAt
+    const spotUpdatedAt = live
+      ? text(live.DataCollectTime ?? live.UpdateTime ?? live.SrcUpdateTime)
       : null
+    const updatedAt = batchUpdatedAt
     const segmentName = segment?.name ?? '路邊停車區'
     return [{
       id: `on_street_spot:${id}`,
@@ -199,7 +201,8 @@ export function normalizeParkingSpots(
       serviceHours: segment?.serviceHours ?? null,
       rateDescription: segment?.rateDescription ?? null,
       updatedAt,
-      freshness: freshness(updatedAt),
+      spotUpdatedAt,
+      freshness: freshness(spotUpdatedAt ?? updatedAt),
     } satisfies ParkingPlace]
   })
 }
@@ -306,7 +309,7 @@ const paths = {
   },
 } as const
 
-async function settleInBatches(tasks: Array<() => Promise<unknown>>, batchSize = 1) {
+export async function settleInBatches(tasks: Array<() => Promise<unknown>>, batchSize = 4) {
   const results: PromiseSettledResult<unknown>[] = []
   for (let index = 0; index < tasks.length; index += batchSize) {
     results.push(...await Promise.allSettled(tasks.slice(index, index + batchSize).map((task) => task())))
@@ -367,6 +370,10 @@ export async function fetchNearbyParking(center: Coordinate, radius: number) {
           .map((spot) => spot.updatedAt)
           .filter((time): time is string => Boolean(time))
           .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null
+        const spotUpdatedAt = segmentSpots
+          .map((spot) => spot.spotUpdatedAt)
+          .filter((time): time is string => Boolean(time))
+          .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null
         const position = {
           lat: segmentSpots.reduce((sum, spot) => sum + spot.position.lat, 0) / segmentSpots.length,
           lng: segmentSpots.reduce((sum, spot) => sum + spot.position.lng, 0) / segmentSpots.length,
@@ -386,7 +393,8 @@ export async function fetchNearbyParking(center: Coordinate, radius: number) {
           serviceHours: null,
           rateDescription: null,
           updatedAt,
-          freshness: freshness(updatedAt),
+          spotUpdatedAt,
+          freshness: freshness(spotUpdatedAt ?? updatedAt),
         })
       })
       const countBySegment = new Map<string, number>()
@@ -397,12 +405,13 @@ export async function fetchNearbyParking(center: Coordinate, radius: number) {
         segments.forEach((segment) => {
           const availableCount = segment.segmentId ? countBySegment.get(segment.segmentId) ?? 0 : 0
           const segmentSpots = segment.segmentId ? spotsBySegment.get(segment.segmentId) ?? [] : []
-          const updatedAt = [segment.updatedAt, ...segmentSpots.map((spot) => spot.updatedAt)]
+          const spotUpdatedAt = segmentSpots
+            .map((spot) => spot.spotUpdatedAt)
             .filter((time): time is string => Boolean(time))
             .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null
           segment.availableSpaces = availableCount
-          segment.updatedAt = updatedAt
-          segment.freshness = freshness(updatedAt)
+          segment.spotUpdatedAt = spotUpdatedAt
+          segment.freshness = freshness(spotUpdatedAt ?? segment.updatedAt)
         })
       }
       groups.push(spots)

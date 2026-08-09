@@ -17,6 +17,7 @@ export type ParkingPlace = {
   serviceHours: string | null
   rateDescription: string | null
   updatedAt: string | null
+  spotUpdatedAt: string | null
   freshness: 'live' | 'stale' | 'unknown'
 }
 

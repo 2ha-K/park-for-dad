@@ -5,6 +5,7 @@ import Image from 'next/image'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ParkingDetail } from './parking-detail'
 import { FatherLetter } from './father-letter'
+import { distanceInMeters } from '@/lib/geo'
 import { HOME_LOCATION } from '@/lib/locations'
 import type { NearbyParkingResponse, ParkingPlace } from '@/types/parking'
 
@@ -14,6 +15,32 @@ const MapView = dynamic(() => import('./map-view'), {
 })
 
 type Center = { lat: number; lng: number }
+
+function locationErrorMessage(error: unknown, hasPreviousLocation: boolean) {
+  const code = typeof error === 'object' && error && 'code' in error ? Number(error.code) : 0
+  const reason = code === 1
+    ? '請允許瀏覽器使用定位權限。'
+    : code === 2
+      ? '目前收不到定位訊號，請移到較空曠處再試。'
+      : '取得位置逾時，請確認 GPS 或網路後再試。'
+  return hasPreviousLocation
+    ? `${reason} 地圖仍保留上一次的位置，尚未更新停車資料。`
+    : `${reason} 目前顯示預設位置，尚未查詢停車資料。`
+}
+
+function getCurrentLocation() {
+  return new Promise<Center>((resolve, reject) => {
+    if (!navigator.geolocation) {
+      reject(new Error('GEOLOCATION_UNAVAILABLE'))
+      return
+    }
+    navigator.geolocation.getCurrentPosition(
+      (result) => resolve({ lat: result.coords.latitude, lng: result.coords.longitude }),
+      reject,
+      { enableHighAccuracy: true, timeout: 20_000, maximumAge: 15_000 },
+    )
+  })
+}
 
 export function ParkingFinder() {
   const [center, setCenter] = useState<Center>(HOME_LOCATION)
@@ -32,6 +59,7 @@ export function ParkingFinder() {
   const locateIconRef = useRef<HTMLSpanElement>(null)
   const locateAnimationRef = useRef<Animation | null>(null)
   const locateRunRef = useRef(0)
+  const searchRequestRef = useRef<AbortController | null>(null)
 
   const beginLocateRotation = useCallback(() => {
     setLocating(true)
@@ -83,6 +111,11 @@ export function ParkingFinder() {
   }, [])
 
   const search = useCallback(async (point: Center) => {
+    const canKeepPreviousResults = searchCenter !== null && distanceInMeters(searchCenter, point) <= 250
+    searchRequestRef.current?.abort()
+    const controller = new AbortController()
+    searchRequestRef.current = controller
+    const timeout = window.setTimeout(() => controller.abort(), 45_000)
     setLoading(true)
     setSearching(true)
     setMessage('')
@@ -92,73 +125,96 @@ export function ParkingFinder() {
     try {
       const response = await fetch(`/api/parking/nearby?lat=${point.lat}&lng=${point.lng}&radius=1000`, {
         cache: 'no-store',
-        signal: AbortSignal.timeout(30_000),
+        signal: controller.signal,
       })
       const payload = await response.json() as NearbyParkingResponse & { message?: string }
       if (!response.ok) throw new Error(payload.message ?? '暫時找不到停車資料。')
       setWarnings(payload.warnings)
-      setSearchCenter(point)
       setCenter(point)
       if (payload.places.length > 0) {
         setPlaces(payload.places)
+        setSearchCenter(point)
         setNoResults(false)
         setMessage('')
-      } else if (payload.warnings.length > 0 && places.length > 0) {
+      } else if (payload.warnings.length > 0 && places.length > 0 && canKeepPreviousResults) {
         setNoResults(false)
         setMessage('資料暫時無法更新，已保留上一次的停車位置。')
+      } else if (payload.warnings.length > 0) {
+        setPlaces([])
+        setSearchCenter(null)
+        setNoResults(false)
+        setMessage('資料暫時無法更新，此位置尚未取得停車資料，請稍後再試。')
       } else {
         setPlaces([])
+        setSearchCenter(point)
         setNoResults(true)
         setMessage('500 公尺內沒有停車資料。')
       }
     } catch (error) {
       setNoResults(false)
-      setMessage(error instanceof Error && error.name === 'TimeoutError'
-        ? '資料回應較慢，已保留目前的停車位置，請稍後再試。'
+      if (!canKeepPreviousResults) {
+        setPlaces([])
+        setSearchCenter(null)
+      }
+      const timedOut = error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+      setMessage(timedOut
+        ? canKeepPreviousResults
+          ? '資料回應較慢，已保留這個區域上一次的停車資料，請稍後再試。'
+          : '資料回應較慢，此位置尚未取得停車資料，請稍後再試。'
         : error instanceof Error ? error.message : '暫時找不到停車資料。')
     } finally {
+      window.clearTimeout(timeout)
+      if (searchRequestRef.current === controller) searchRequestRef.current = null
       setLoading(false)
       setSearching(false)
     }
-  }, [places.length])
+  }, [places.length, searchCenter])
 
-  const locateOnly = useCallback(() => {
+  const locateOnly = useCallback(async () => {
     if (locating || loading) return
     setMessage('')
     beginLocateRotation()
-    if (!navigator.geolocation) {
-      setCenter(HOME_LOCATION)
+    try {
+      const point = await getCurrentLocation()
+      setUserLocation(point)
+      setCenter(point)
+      setNoResults(false)
+    } catch (error) {
+      setNoResults(false)
+      setMessage(locationErrorMessage(error, userLocation !== null))
+    } finally {
       finishLocateRotation()
-      return
     }
-    navigator.geolocation.getCurrentPosition(
-      (result) => {
-        const point = { lat: result.coords.latitude, lng: result.coords.longitude }
-        setUserLocation(point)
-        setCenter(point)
-        setNoResults(false)
-        finishLocateRotation()
-      },
-      () => {
-        setNoResults(false)
-        setCenter(HOME_LOCATION)
-        finishLocateRotation()
-      },
-      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 },
-    )
-  }, [beginLocateRotation, finishLocateRotation, loading, locating])
+  }, [beginLocateRotation, finishLocateRotation, loading, locating, userLocation])
 
-  const findNearby = useCallback(() => {
-    void search(userLocation ?? center)
-  }, [center, search, userLocation])
+  const findNearby = useCallback(async () => {
+    if (locating || loading) return
+    setMessage('')
+    beginLocateRotation()
+    try {
+      const point = await getCurrentLocation()
+      setUserLocation(point)
+      setCenter(point)
+      setNoResults(false)
+      await search(point)
+    } catch (error) {
+      setNoResults(false)
+      setMessage(locationErrorMessage(error, userLocation !== null))
+    } finally {
+      finishLocateRotation()
+    }
+  }, [beginLocateRotation, finishLocateRotation, loading, locating, search, userLocation])
 
   useEffect(() => {
     if (initialLocationRequested.current) return
     initialLocationRequested.current = true
-    locateOnly()
+    void locateOnly()
   }, [locateOnly])
 
-  useEffect(() => () => locateAnimationRef.current?.cancel(), [])
+  useEffect(() => () => {
+    locateAnimationRef.current?.cancel()
+    searchRequestRef.current?.abort()
+  }, [])
 
   return (
     <main className="app-shell">
@@ -191,7 +247,7 @@ export function ParkingFinder() {
         <button
           className={`map-location-button ${locating ? 'is-locating' : ''}`}
           type="button"
-          onClick={locateOnly}
+          onClick={() => void locateOnly()}
           disabled={loading || locating}
           aria-label="定位我的位置"
           title="定位我的位置"
@@ -219,7 +275,7 @@ export function ParkingFinder() {
           </div>
         )}
         {message && <p className="status-message" aria-live="polite">{message}</p>}
-        <button className="find-button" type="button" onClick={findNearby} disabled={loading || locating}>
+        <button className="find-button" type="button" onClick={() => void findNearby()} disabled={loading || locating}>
           <span>{searching ? '正在找車位' : '找附近停車'}</span>
         </button>
         {warnings.length > 0 && <details className="warnings"><summary>資料提醒</summary>{warnings.map((warning) => <p key={warning}>{warning}</p>)}</details>}

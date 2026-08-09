@@ -1,7 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeParkingSpots, normalizePlaces, onlyAvailableParkingSpots } from './tdx'
+import { normalizeParkingSpots, normalizePlaces, onlyAvailableParkingSpots, settleInBatches } from './tdx'
 
 describe('TDX normalization', () => {
+  it('loads TDX resources in bounded parallel batches by default', async () => {
+    let active = 0
+    let maxActive = 0
+    const tasks = Array.from({ length: 8 }, (_, index) => async () => {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      active -= 1
+      return index
+    })
+
+    const results = await settleInBatches(tasks)
+
+    expect(maxActive).toBe(4)
+    expect(results.map((result) => result.status === 'fulfilled' ? result.value : null)).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
+  })
+
   it('merges basic, availability and rate data', () => {
     const places = normalizePlaces(
       [{ CarParkID: 'A1', CarParkName: { Zh_tw: '測試停車場' }, CarParkPosition: { PositionLat: 25.033, PositionLon: 121.5654 }, Address: '信義路' }],
@@ -32,6 +49,8 @@ describe('TDX normalization', () => {
 
   it('merges car parking spots with live status and segment details', () => {
     const center = { lat: 24.1417, lng: 120.659071 }
+    const batchUpdatedAt = '2026-08-09T12:00:00+08:00'
+    const spotUpdatedAt = '2026-08-09T11:59:30+08:00'
     const segments = normalizePlaces(
       [{ ParkingSegmentID: 'S1', ParkingSegmentName: { Zh_tw: '五權西路一段' }, ParkingSegmentPosition: { PositionLat: 24.14, PositionLon: 120.659 }, RoadName: '五權西路一段' }],
       [],
@@ -45,8 +64,8 @@ describe('TDX normalization', () => {
         { ParkingSpotID: 'P2', ParkingSegmentID: 'S1', Position: { PositionLat: 24.1402, PositionLon: 120.659 }, SpaceType: 1 },
         { ParkingSpotID: 'M1', ParkingSegmentID: 'S1', Position: { PositionLat: 24.1403, PositionLon: 120.659 }, SpaceType: 2 },
       ] },
-      { CurbSpotParkingAvailabilities: [
-        { ParkingSpotID: 'P1', ServiceStatus: 1, DeviceStatus: 1, SpotStatus: 2, DataCollectTime: new Date().toISOString() },
+      { UpdateTime: batchUpdatedAt, CurbSpotParkingAvailabilities: [
+        { ParkingSpotID: 'P1', ServiceStatus: 1, DeviceStatus: 1, SpotStatus: 2, DataCollectTime: spotUpdatedAt },
         { ParkingSpotID: 'P2', ServiceStatus: 1, DeviceStatus: 1, SpotStatus: 1, DataCollectTime: new Date().toISOString() },
       ] },
       segments,
@@ -54,7 +73,15 @@ describe('TDX normalization', () => {
     )
 
     expect(spots).toHaveLength(2)
-    expect(spots[0]).toMatchObject({ entityKind: 'on_street_spot', segmentId: 'S1', spotStatus: 'available', availableSpaces: 1, rateDescription: '每半小時 15 元' })
+    expect(spots[0]).toMatchObject({
+      entityKind: 'on_street_spot',
+      segmentId: 'S1',
+      spotStatus: 'available',
+      availableSpaces: 1,
+      rateDescription: '每半小時 15 元',
+      updatedAt: batchUpdatedAt,
+      spotUpdatedAt,
+    })
     expect(spots[1]).toMatchObject({ spotStatus: 'occupied', availableSpaces: 0 })
   })
 
